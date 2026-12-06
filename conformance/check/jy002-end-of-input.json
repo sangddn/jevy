@@ -1,0 +1,21 @@
+{
+  "description": "Truncated flow reports end of input",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput {",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY002",
+        "severity": "error",
+        "span": {
+          "line": 3,
+          "col": 9,
+          "endLine": 3,
+          "endCol": 9
+        },
+        "message": "Expected identifier, found end of input"
+      }
+    ],
+    "analysis": null
+  }
+}

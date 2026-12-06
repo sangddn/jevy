@@ -1,0 +1,60 @@
+import type { Span } from "./diagnostics.js";
+
+export type Scalar = string | number | boolean | null;
+export type Located = { span: Span };
+export type Named = Located & { name: string };
+export type Entry<T> = Named & { value: T };
+
+export type TypeExpr = Located & (
+  | { kind: "string" | "number" | "boolean" }
+  | { kind: "literal"; value: string }
+  | { kind: "alias"; name: string }
+  | { kind: "array" | "optional"; item: TypeExpr }
+  | { kind: "union"; members: TypeExpr[] }
+  | { kind: "record"; fields: Field[] }
+);
+
+export type Field = Named & { type: TypeExpr; sensitive: boolean; default?: Scalar };
+export type Expr = Located & (
+  | { kind: "literal"; value: Scalar }
+  | { kind: "name"; name: string }
+  | { kind: "field"; base: Expr; name: string }
+  | { kind: "array"; items: Expr[] }
+  | { kind: "record"; fields: Entry<Expr>[] }
+  | { kind: "call"; name: string; args: Expr[] }
+  | { kind: "not"; operand: Expr }
+  | { kind: "binary"; op: string; left: Expr; right: Expr }
+);
+
+export type Target = Located & ({ kind: "goto"; name: string } | { kind: "return"; expr: Expr });
+export type Arm = Located & { test?: Expr; target: Target };
+export type State = Entry<Expr>[];
+export type Question = Named & {
+  ask: Entry<string>;
+  opts: Entry<Scalar>[];
+} & (
+  | { kind: "choice"; options: Entry<string>[] }
+  | { kind: "score"; levels: Entry<string>[] }
+  | { kind: "bool"; yes?: Entry<string>; no?: Entry<string> }
+);
+export type Routing = { kind: "route"; arms: Arm[] } | { kind: "match"; question: Named; branches: Entry<Target>[] };
+export type RawNode = Named & (
+  | { kind: "guard"; arms: Arm[] }
+  | { kind: "leaf"; target: Target }
+  | { kind: "judge"; model?: Entry<string>; state: State; opts: Entry<number>[]; questions: Question[];
+      uncertain?: Target; error?: Target; routing: Routing }
+  | { kind: "escalate"; model?: Entry<string>; state: State; ask: Entry<string>; returns?: TypeExpr;
+      maxOutputTokens?: Entry<number>; then?: Target; error: Target }
+);
+export type Program = Named & {
+  version: string;
+  header: Entry<string | number>[];
+  types: Entry<TypeExpr>[];
+  input: Field[];
+  output: Field[];
+  start: Named;
+  nodes: RawNode[];
+};
+
+export const RESERVED = new Set(["input", "answer", "return", "when", "else", "and", "or", "not", "in", "true", "false", "null"]);
+export const BUILTINS = new Set(["starts_with", "ends_with", "contains", "lower", "len", "any_in"]);

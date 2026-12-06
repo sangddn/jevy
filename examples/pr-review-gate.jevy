@@ -1,0 +1,48 @@
+flow PrReviewGate 0.1.0 {
+  max_calls: 1
+}
+
+input {
+  changed_paths: string[]
+  lines_changed: number
+  touches_auth: boolean
+  has_migration: boolean
+  summary: string
+  test_summary: string
+}
+
+output { lane: "auto_approve" | "request_changes" | "security_review" | "human_review" }
+start -> hard_rules
+
+guard hard_rules {
+  when input.touches_auth or any_in(input.changed_paths, ["security/policy.yml", "auth/permissions.ts"])
+    -> return { lane: "security_review" }
+  when input.has_migration or input.lines_changed > 400 -> human_review
+  else -> evaluate_change
+}
+
+judge evaluate_change {
+  state: [input.summary, input.test_summary]
+  breaking_risk: bool {
+    ask: "Does this change plausibly break an existing caller or stored data?"
+    min_confidence: 0.65
+  }
+  test_adequacy: choice {
+    ask: "Does the described coverage exercise the changed behavior?"
+    options {
+      adequate: "Tests exercise the changed behavior and likely regression."
+      missing: "The changed behavior has no meaningful coverage."
+    }
+    min_margin: 0.4
+  }
+
+  on uncertain -> human_review
+  on error -> human_review
+  route {
+    when breaking_risk or test_adequacy == "missing" -> return { lane: "request_changes" }
+    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: "auto_approve" }
+    else -> human_review
+  }
+}
+
+leaf human_review { return { lane: "human_review" } }

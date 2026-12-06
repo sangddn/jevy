@@ -1,0 +1,20 @@
+{
+  "description": "Optional/trailing commas and contextual names",
+  "source": "flow Context 1.0.0 { model: \"typesafe/jev-1.14\", }\ninput { state: string, type: (\"a\" | \"b\")[] kind: string = \"ok\", }\noutput { default: string, }\nstart -> model\njudge model {\n  state: [input.state input.type, input.kind,]\n  model: choice { ask: \"Pick.\" options { state: \"One\", default: \"Two\", } default: default, },\n  match model {\n    state -> return { default: input.state, }\n    default -> return { default: input.kind, },\n  }\n}",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.000087318,
+      "worstCaseLatencyMs": 272,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "Duplicate input field",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string x: number }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY004",
+        "message": "Duplicate name \"x\"",
+        "span": {
+          "line": 2,
+          "col": 19,
+          "endLine": 2,
+          "endCol": 20
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

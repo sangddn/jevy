@@ -1,0 +1,32 @@
+{
+  "description": "A choice needs two options",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY008",
+        "message": "A question needs at least two options or levels",
+        "span": {
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 9
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY103",
+        "message": "Unknown match option \"right\"",
+        "span": {
+          "line": 11,
+          "col": 5,
+          "endLine": 11,
+          "endCol": 10
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "description": "examples/pager-router.jevy checks clean within one judgment",
+  "source": "flow PagerRouter 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput { action: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\" }\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> page_oncall\n  on error -> page_oncall\n  route {\n    when security -> page_security\n    when data_loss -> page_oncall\n    when customers_hit and input.deploy_age_min <= 30 -> roll_back\n    when customers_hit and input.tier == 1 -> page_oncall\n    when flapping -> snooze\n    else -> ticket\n  }\n}\n\nleaf page_security { return { action: \"page_security\" } }\nleaf page_oncall { return { action: \"page_oncall\" } }\nleaf roll_back { return { action: \"roll_back\" } }\nleaf snooze { return { action: \"snooze\" } }\nleaf ticket { return { action: \"ticket\" } }\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.00009097200000000001,
+      "worstCaseLatencyMs": 273,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 6,
+      "sensitiveFields": []
+    }
+  }
+}

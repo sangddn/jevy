@@ -1,0 +1,271 @@
+{
+  "description": "normalizeAnswer: choice",
+  "cases": [
+    {
+      "name": "uniform baseline and top-two margin",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "confidence": 0.99,
+        "probabilities": {
+          "misc": 0.15,
+          "support": 0.1,
+          "payments": 0.75
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.75,
+          "margin": 0.6,
+          "entropy": 1.0540157730728,
+          "probabilities": {
+            "payments": 0.75,
+            "misc": 0.15,
+            "support": 0.1
+          },
+          "label": "payments",
+          "confidence": 0.625
+        }
+      }
+    },
+    {
+      "name": "ties resolve in declaration order",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "label": "misc",
+        "probabilities": {
+          "misc": 0.45,
+          "support": 0.1,
+          "payments": 0.45
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.45,
+          "margin": 0,
+          "entropy": 1.3689955935892815,
+          "probabilities": {
+            "payments": 0.45,
+            "misc": 0.45,
+            "support": 0.1
+          },
+          "label": "payments",
+          "confidence": 0.17500000000000002
+        }
+      }
+    },
+    {
+      "name": "matching label is accepted",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "label": "support",
+        "probabilities": {
+          "misc": 0.2,
+          "support": 0.7,
+          "payments": 0.1
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.7,
+          "margin": 0.49999999999999994,
+          "entropy": 1.1567796494470395,
+          "probabilities": {
+            "payments": 0.1,
+            "misc": 0.2,
+            "support": 0.7
+          },
+          "label": "support",
+          "confidence": 0.5499999999999999
+        }
+      }
+    },
+    {
+      "name": "rounded sum within tolerance",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "payments": 0.333,
+          "misc": 0.333,
+          "support": 0.333
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.333,
+          "margin": 0,
+          "entropy": 1.584819511673234,
+          "probabilities": {
+            "payments": 0.333,
+            "misc": 0.333,
+            "support": 0.333
+          },
+          "label": "payments",
+          "confidence": 0
+        }
+      }
+    },
+    {
+      "name": "certain",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick",
+        "criteria": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "left": 1,
+          "right": 0
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 1,
+          "margin": 1,
+          "entropy": 0,
+          "probabilities": {
+            "left": 1,
+            "right": 0
+          },
+          "label": "left",
+          "confidence": 1
+        }
+      }
+    },
+    {
+      "name": "even pair",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick",
+        "criteria": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "left": 0.5,
+          "right": 0.5
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.5,
+          "margin": 0,
+          "entropy": 1,
+          "probabilities": {
+            "left": 0.5,
+            "right": 0.5
+          },
+          "label": "left",
+          "confidence": 0
+        }
+      }
+    },
+    {
+      "name": "fixture pair",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick",
+        "criteria": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "left": 0.975,
+          "right": 0.025000000000000022
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.975,
+          "margin": 0.95,
+          "entropy": 0.16866093149667033,
+          "probabilities": {
+            "left": 0.975,
+            "right": 0.025000000000000022
+          },
+          "label": "left",
+          "confidence": 0.95
+        }
+      }
+    },
+    {
+      "name": "below uniform clamps to zero",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "payments": 0.34,
+          "misc": 0.33,
+          "support": 0.33
+        }
+      },
+      "expected": {
+        "answer": {
+          "p": 0.34,
+          "margin": 0.010000000000000009,
+          "entropy": 1.58481870497303,
+          "probabilities": {
+            "payments": 0.34,
+            "misc": 0.33,
+            "support": 0.33
+          },
+          "label": "payments",
+          "confidence": 0.010000000000000063
+        }
+      }
+    }
+  ]
+}

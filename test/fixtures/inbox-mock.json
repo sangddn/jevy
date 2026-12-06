@@ -1,0 +1,9 @@
+{
+  "judge": {
+    "classify_message": {
+      "urgency": { "type": "score", "probabilities": { "0": 0.01, "1": 0.04, "2": 0.95 } },
+      "action_needed": { "type": "bool", "p": 0.96 },
+      "reply_expected": { "type": "bool", "p": 0.91 }
+    }
+  }
+}

@@ -1,0 +1,2287 @@
+{
+  "description": "Runs of examples/support-triage.jevy",
+  "source": "flow SupportTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput {\n  lane: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n      | \"retention_offer\" | \"answer_and_continue\"\n}\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> handoff\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return { lane: \"fraud_team\" }\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> handoff\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> handoff\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return { lane: \"instant_refund\" }\n    when wants_refund and input.refund_eligible -> return { lane: \"refunds_review\" }\n    when input.active_subscription and wants_cancel and open_to_offer -> return { lane: \"retention_offer\" }\n    else -> return { lane: \"answer_and_continue\" }\n  }\n}\n\nleaf handoff {\n  return { lane: \"hand_to_person\" }\n}\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "public fixture",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "instant_refund"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 4",
+              "next": "ticket:return:when 4"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "instant_refund"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "fraud wins even if another signal is uncertain",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.52
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "fraud_team"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.52,
+                  "confidence": 0.040000000000000036,
+                  "margin": 0.040000000000000036,
+                  "entropy": 0.9988455359952018,
+                  "confident": false,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "ticket:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "fraud_team"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "explicit handoff",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "hand_to_person"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 2",
+              "next": "handoff"
+            },
+            {
+              "kind": "return",
+              "nodeId": "handoff",
+              "output": {
+                "lane": "hand_to_person"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "formal legal threat",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.95
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "hand_to_person"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": true,
+                  "p": 0.95,
+                  "confidence": 0.8999999999999999,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.2863969571159563,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 2",
+              "next": "handoff"
+            },
+            {
+              "kind": "return",
+              "nodeId": "handoff",
+              "output": {
+                "lane": "hand_to_person"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "refund at the cap",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2500,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "instant_refund"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 4",
+              "next": "ticket:return:when 4"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "instant_refund"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "refund just above the cap",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2501,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "refunds_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 5",
+              "next": "ticket:return:when 5"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "refunds_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "eligible with amount unknown",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": null,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "refunds_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 5",
+              "next": "ticket:return:when 5"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "refunds_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "optional amount omitted",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "refunds_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 5",
+              "next": "ticket:return:when 5"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "refunds_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "cannot refund without eligibility",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": false,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "answer_and_continue"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible",
+                  "taken": false
+                },
+                {
+                  "text": "when input.active_subscription and wants_cancel and open_to_offer",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "else",
+              "next": "ticket:return:else"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "answer_and_continue"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "retention requires openness and an active subscription",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": true
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.92
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.95
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "retention_offer"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": true,
+                  "p": 0.92,
+                  "confidence": 0.8400000000000001,
+                  "margin": 0.8400000000000001,
+                  "entropy": 0.40217919020227266,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": true,
+                  "p": 0.95,
+                  "confidence": 0.8999999999999999,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.2863969571159563,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible and input.charge_cents != null and input.charge_cents >= 0 and input.charge_cents <= 2500",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_refund and input.refund_eligible",
+                  "taken": false
+                },
+                {
+                  "text": "when input.active_subscription and wants_cancel and open_to_offer",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 6",
+              "next": "ticket:return:when 6"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "lane": "retention_offer"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "ambiguous request",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.55
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "hand_to_person"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.55,
+                  "confidence": 0.10000000000000009,
+                  "margin": 0.10000000000000009,
+                  "entropy": 0.9927744539878083,
+                  "confident": false,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when unauthorized and unauthorized.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when wants_person and wants_person.confident or legal_threat and legal_threat.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not unauthorized.confident or not wants_person.confident or not legal_threat.confident or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 3",
+              "next": "handoff"
+            },
+            {
+              "kind": "return",
+              "nodeId": "handoff",
+              "output": {
+                "lane": "hand_to_person"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "refusal",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "refusal"
+            },
+            "wants_cancel": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "hand_to_person"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_cancel": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "handoff",
+              "failure": {
+                "code": "refusal",
+                "questions": [
+                  "wants_refund"
+                ],
+                "details": {
+                  "wants_refund": "refusal"
+                }
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "handoff",
+              "output": {
+                "lane": "hand_to_person"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "missing answer",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-ticket",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "unauthorized": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "wants_person": {
+              "type": "bool",
+              "p": 0.03
+            },
+            "legal_threat": {
+              "type": "bool",
+              "p": 0.01
+            },
+            "wants_refund": {
+              "type": "bool",
+              "p": 0.98
+            },
+            "open_to_offer": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "hand_to_person"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-ticket",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {
+                "unauthorized": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_person": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "legal_threat": {
+                  "label": false,
+                  "p": 0.01,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591118,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "wants_refund": {
+                  "label": true,
+                  "p": 0.98,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182076,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "open_to_offer": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "handoff",
+              "failure": {
+                "code": "missing_answer",
+                "questions": [
+                  "wants_cancel"
+                ],
+                "details": {
+                  "wants_cancel": "missing_answer"
+                }
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "handoff",
+              "output": {
+                "lane": "hand_to_person"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "provider error takes on error",
+      "input": {
+        "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+        "refund_eligible": true,
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {
+        "ticket": {
+          "error": "timeout"
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "hand_to_person"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": null,
+              "responseId": null,
+              "provider": "mock",
+              "costUsd": null,
+              "inputTokens": null,
+              "outputTokens": null,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "ticket",
+              "model": "mock",
+              "answers": {},
+              "projection": [
+                {
+                  "name": "message",
+                  "expression": "input.message"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "handoff",
+              "failure": {
+                "code": "timeout",
+                "questions": [
+                  "unauthorized",
+                  "wants_person",
+                  "legal_threat",
+                  "wants_refund",
+                  "wants_cancel",
+                  "open_to_offer"
+                ],
+                "details": {
+                  "unauthorized": "timeout",
+                  "wants_person": "timeout",
+                  "legal_threat": "timeout",
+                  "wants_refund": "timeout",
+                  "wants_cancel": "timeout",
+                  "open_to_offer": "timeout"
+                },
+                "request": true
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "handoff",
+              "output": {
+                "lane": "hand_to_person"
+              }
+            }
+          ],
+          "totalCostUsd": null,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "SupportTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "invalid input",
+      "input": {
+        "refund_eligible": "yes",
+        "charge_cents": 2450,
+        "active_subscription": false
+      },
+      "responses": {},
+      "expected": {
+        "error": {
+          "kind": "input",
+          "message": "Invalid jevy input: $.message Missing required field; $.refund_eligible Expected boolean",
+          "issues": [
+            {
+              "path": "$.message",
+              "message": "Missing required field"
+            },
+            {
+              "path": "$.refund_eligible",
+              "message": "Expected boolean"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

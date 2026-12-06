@@ -1,0 +1,10 @@
+[package]
+name = "jevy-core"
+description = "Sans-IO parser, checker, normalizer, and stepping evaluator for jevy decision flows."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde_json.workspace = true

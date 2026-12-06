@@ -1,0 +1,167 @@
+{
+  "description": "Edge semantics: sensitive-redaction",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string = \"fallback\" token: string @sensitive }\noutput { value: string }\nstart -> rules\nguard rules { when input.token == \"\" -> return { value: \"deny\" } else -> choose }\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: lower(input.token) }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "sensitive read is redacted from the trace",
+      "input": {
+        "token": "SENSITIVE-canary",
+        "extra": "extra-canary"
+      },
+      "options": {
+        "includeState": true
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.975,
+                "right": 0.025000000000000022
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "sensitive-canary"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.token == \"\"",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "choose"
+            },
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.975,
+                  "margin": 0.95,
+                  "entropy": 0.16866093149667033,
+                  "probabilities": {
+                    "left": 0.975,
+                    "right": 0.025000000000000022
+                  },
+                  "label": "left",
+                  "confidence": 0.95,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x",
+                  "value": "fallback"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "match result = \"left\"",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "left",
+              "next": "choose:return:left"
+            },
+            {
+              "kind": "return",
+              "nodeId": "choose",
+              "output": null,
+              "redacted": true
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "guard denies empty token",
+      "input": {
+        "token": ""
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "value": "deny"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when input.token == \"\"",
+                  "taken": true
+                }
+              ],
+              "next": "rules:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "rules",
+              "output": {
+                "value": "deny"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

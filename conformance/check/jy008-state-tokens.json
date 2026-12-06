@@ -1,0 +1,21 @@
+{
+  "description": "max_state_tokens must be positive",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" max_state_tokens: 0 }\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY008",
+        "message": "max_state_tokens must be a positive safe integer",
+        "span": {
+          "line": 1,
+          "col": 46,
+          "endLine": 1,
+          "endCol": 62
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

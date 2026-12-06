@@ -1,0 +1,20 @@
+{
+  "description": "Choice metrics are non-null outside default paths",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  route { when result.p > 0.8 and result.margin > 0.5 and result.confidence > 0.6 -> return { value: \"yes\" } else -> return { value: \"no\" } }\n}\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.000087444,
+      "worstCaseLatencyMs": 272,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "jevy-python"
+description = "Python bindings for jevy-core (PyO3, built with maturin)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "_jevy"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# maturin enables this (see pyproject.toml). Plain `cargo test` leaves it off so test
+# binaries link against libpython normally instead of needing `-undefined dynamic_lookup`.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+jevy-core.workspace = true
+pyo3 = { version = "0.23", features = ["abi3-py39"] }

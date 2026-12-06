@@ -1,0 +1,24 @@
+{
+  "description": "Host policy requires data_collection: deny",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\"\n  data_collection: allow\n}\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "policy": {
+    "requireZeroRetention": true
+  },
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY302",
+        "message": "Host policy requires data_collection: deny",
+        "span": {
+          "line": 2,
+          "col": 3,
+          "endLine": 2,
+          "endCol": 18
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

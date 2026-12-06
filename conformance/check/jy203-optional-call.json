@@ -1,0 +1,21 @@
+{
+  "description": "Optional values must be narrowed",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string? }\noutput { value: string }\nstart -> a\nleaf a { return { value: lower(input.x) } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY203",
+        "message": "Narrow the optional value or use ??",
+        "span": {
+          "line": 5,
+          "col": 32,
+          "endLine": 5,
+          "endCol": 39
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "Unknown header property",
+  "source": "flow X 1.0.0 {\n    wat: \"a\"\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY002",
+        "severity": "error",
+        "span": {
+          "line": 2,
+          "col": 5,
+          "endLine": 2,
+          "endCol": 8
+        },
+        "message": "Expected header property, found \"wat\""
+      }
+    ],
+    "analysis": null
+  }
+}

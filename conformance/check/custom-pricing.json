@@ -1,0 +1,31 @@
+{
+  "description": "Policy pricing prices a custom model",
+  "source": "flow Test 0.1.0 { model: \"local/custom\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "policy": {
+    "maxCostUsd": 1,
+    "pricing": {
+      "local/custom": {
+        "kind": "decisions",
+        "inputPerM": 0,
+        "outputPerM": 0,
+        "p95Ms": 25
+      }
+    }
+  },
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0,
+      "worstCaseLatencyMs": 25,
+      "estimateModels": [
+        "local/custom"
+      ],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

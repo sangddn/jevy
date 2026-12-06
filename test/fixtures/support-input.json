@@ -1,0 +1,6 @@
+{
+  "message": "The travel mug arrived with a cracked lid. Could you send my $24.50 back to the card I used?",
+  "refund_eligible": true,
+  "charge_cents": 2450,
+  "active_subscription": false
+}

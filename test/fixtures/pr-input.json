@@ -1,0 +1,8 @@
+{
+  "changed_paths": ["src/display/filename.ts", "test/display/filename.test.ts"],
+  "lines_changed": 32,
+  "touches_auth": false,
+  "has_migration": false,
+  "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+  "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+}

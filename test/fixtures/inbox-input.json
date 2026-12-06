@@ -1,0 +1,8 @@
+{
+  "sender": "riley@example.test",
+  "vip_sender": false,
+  "automated": false,
+  "recipient_is_direct": true,
+  "subject": "Need the signed delivery receipt in 20 minutes",
+  "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+}

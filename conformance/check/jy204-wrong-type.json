@@ -1,0 +1,21 @@
+{
+  "description": "Return value type mismatch",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: 1 } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Return does not conform to output",
+        "span": {
+          "line": 5,
+          "col": 10,
+          "endLine": 5,
+          "endCol": 29
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

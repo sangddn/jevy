@@ -1,0 +1,91 @@
+import type { QuestionObservation } from "../normalize.js";
+
+export type JudgmentQuestion =
+  | { type: "bool"; instructions: string; criteria?: { true: string; false: string } }
+  | { type: "choice"; instructions: string; criteria: Record<string, string> }
+  | { type: "score"; instructions: string; criteria: readonly string[] };
+
+export interface JudgmentRequest {
+  nodeId: string;
+  model?: string;
+  state: Record<string, unknown> | string;
+  questions: Record<string, JudgmentQuestion>;
+  dataCollection: "deny" | "allow";
+  signal?: AbortSignal;
+  sessionId?: string;
+}
+
+export interface EscalateRequest {
+  nodeId: string;
+  model?: string;
+  instructions: string;
+  state: Record<string, unknown>;
+  schema: object;
+  maxOutputTokens: number;
+  dataCollection: "deny" | "allow";
+  signal?: AbortSignal;
+}
+
+export interface JudgmentUsage {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  outputTokens?: number;
+  /** USD. Omitted when unknown. See costEstimated to distinguish estimates from reported cost. */
+  cost?: number;
+  costEstimated?: boolean;
+}
+
+export interface ProviderMetadata {
+  provider: string;
+  model?: string;
+  id?: string;
+  usage?: JudgmentUsage;
+  /** The unmodified response for direct adapter consumers, never included in flow traces. */
+  raw?: unknown;
+}
+
+export interface JudgmentResponse extends ProviderMetadata {
+  answers: Record<string, QuestionObservation>;
+}
+
+export interface EscalationResponse extends ProviderMetadata {
+  content: string;
+}
+
+export interface EscalationAdapter {
+  readonly provider?: string;
+  readonly defaultModel?: string;
+  escalate(request: EscalateRequest): Promise<EscalationResponse>;
+}
+
+export interface JudgmentAdapter {
+  readonly provider?: string;
+  readonly defaultModel?: string;
+  judge(request: JudgmentRequest): Promise<JudgmentResponse>;
+  /** Optional alongside a judgment adapter. A separate adapter can also be passed to runFlow. */
+  escalate?(request: EscalateRequest): Promise<EscalationResponse>;
+  readonly defaultEscalationModel?: string;
+}
+
+export type HostedAdapterOptions = {
+  apiKey: string;
+  model?: string;
+  /** API prefix (e.g. https://proxy.example/v1) or full endpoint URL. */
+  baseUrl?: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+};
+
+export class AdapterError extends Error {
+  constructor(
+    readonly code: "http" | "timeout" | "aborted" | "network" | "bad_json" | "provider_error"
+      | "invalid_request" | "unsupported" | "refusal",
+    message: string = code,
+    readonly status?: number,
+  ) {
+    super(message);
+    this.name = "AdapterError";
+  }
+}
+
+export const PORTABLE_QUESTION_KEY = /^[A-Za-z0-9_-]{1,64}$/;

@@ -1,0 +1,5 @@
+module CJevy {
+    header "jevy.h"
+    link "jevy"
+    export *
+}

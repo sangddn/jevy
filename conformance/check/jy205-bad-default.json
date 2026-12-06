@@ -1,0 +1,21 @@
+{
+  "description": "Question default outside its options",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } default: miss }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY205",
+        "message": "Invalid default for \"result\"",
+        "span": {
+          "line": 7,
+          "col": 80,
+          "endLine": 7,
+          "endCol": 87
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "Unknown type alias",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: Undefined }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY005",
+        "message": "Unknown type \"Undefined\"",
+        "span": {
+          "line": 2,
+          "col": 12,
+          "endLine": 2,
+          "endCol": 21
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

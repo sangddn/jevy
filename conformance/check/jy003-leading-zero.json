@@ -1,0 +1,21 @@
+{
+  "description": "Version components reject leading zeros",
+  "source": "flow Test 0.01.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY003",
+        "severity": "error",
+        "span": {
+          "line": 1,
+          "col": 11,
+          "endLine": 1,
+          "endCol": 17
+        },
+        "message": "Invalid version"
+      }
+    ],
+    "analysis": null
+  }
+}

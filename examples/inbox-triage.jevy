@@ -1,0 +1,44 @@
+flow InboxTriage 0.1.0 {
+  max_calls: 1
+}
+
+input {
+  sender: string
+  vip_sender: boolean
+  automated: boolean
+  recipient_is_direct: boolean
+  subject: string
+  excerpt: string
+}
+
+output { lane: "interrupt" | "digest" | "archive" | "review" }
+start -> inbox_rules
+
+guard inbox_rules {
+  when input.vip_sender and input.recipient_is_direct and not input.automated
+    -> return { lane: "interrupt" }
+  when input.automated and starts_with(lower(input.sender), "no-reply@")
+    and not input.recipient_is_direct -> return { lane: "archive" }
+  else -> classify_message
+}
+
+judge classify_message {
+  state: [input.subject, input.excerpt]
+  urgency: score {
+    ask: "How soon would delay cause a concrete problem?"
+    levels ["No concrete time pressure", "Needs attention today", "Needs attention immediately"]
+    min_margin: 0.2
+  }
+  action_needed: bool { ask: "Is the recipient asked to take a concrete action?" min_confidence: 0.5 }
+  reply_expected: bool { ask: "Does the sender expect a direct reply?" min_confidence: 0.5 }
+
+  on uncertain -> review
+  on error -> review
+  route {
+    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return { lane: "interrupt" }
+    when action_needed or reply_expected or urgency >= 1 -> return { lane: "digest" }
+    else -> return { lane: "archive" }
+  }
+}
+
+leaf review { return { lane: "review" } }

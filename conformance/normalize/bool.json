@@ -1,0 +1,270 @@
+{
+  "description": "normalizeAnswer: bool",
+  "cases": [
+    {
+      "name": "p=0",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": false,
+          "p": 0,
+          "confidence": 1,
+          "margin": 1,
+          "entropy": 0
+        }
+      }
+    },
+    {
+      "name": "p=0.02",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.02,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": false,
+          "p": 0.02,
+          "confidence": 0.96,
+          "margin": 0.96,
+          "entropy": 0.14144054254182067
+        }
+      }
+    },
+    {
+      "name": "p=0.25",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.25,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": false,
+          "p": 0.25,
+          "confidence": 0.5,
+          "margin": 0.5,
+          "entropy": 0.8112781244591328
+        }
+      }
+    },
+    {
+      "name": "p=0.4999",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.4999,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": false,
+          "p": 0.4999,
+          "confidence": 0.00019999999999997797,
+          "margin": 0.00019999999999997797,
+          "entropy": 0.999999971146099
+        }
+      }
+    },
+    {
+      "name": "p=0.5",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.5,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": true,
+          "p": 0.5,
+          "confidence": 0,
+          "margin": 0,
+          "entropy": 1
+        }
+      }
+    },
+    {
+      "name": "p=0.51",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.51,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": true,
+          "p": 0.51,
+          "confidence": 0.020000000000000018,
+          "margin": 0.020000000000000018,
+          "entropy": 0.9997114417528099
+        }
+      }
+    },
+    {
+      "name": "p=0.875",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.875,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": true,
+          "p": 0.875,
+          "confidence": 0.75,
+          "margin": 0.75,
+          "entropy": 0.5435644431995964
+        }
+      }
+    },
+    {
+      "name": "p=0.97",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.97,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": true,
+          "p": 0.97,
+          "confidence": 0.94,
+          "margin": 0.94,
+          "entropy": 0.1943918578315763
+        }
+      }
+    },
+    {
+      "name": "p=1",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 1,
+        "confidence": 0.99
+      },
+      "expected": {
+        "answer": {
+          "label": true,
+          "p": 1,
+          "confidence": 1,
+          "margin": 1,
+          "entropy": 0
+        }
+      }
+    },
+    {
+      "name": "provider confidence is ignored",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 0.7,
+        "confidence": 0.01
+      },
+      "expected": {
+        "answer": {
+          "label": true,
+          "p": 0.7,
+          "confidence": 0.3999999999999999,
+          "margin": 0.3999999999999999,
+          "entropy": 0.8812908992306927
+        }
+      }
+    },
+    {
+      "name": "p below zero",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": -0.1
+      },
+      "expected": {
+        "failure": "invalid_answer"
+      }
+    },
+    {
+      "name": "p above one",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": 1.5
+      },
+      "expected": {
+        "failure": "invalid_answer"
+      }
+    },
+    {
+      "name": "p as a string",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool",
+        "p": "0.5"
+      },
+      "expected": {
+        "failure": "invalid_answer"
+      }
+    },
+    {
+      "name": "missing p",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": {
+        "type": "bool"
+      },
+      "expected": {
+        "failure": "invalid_answer"
+      }
+    }
+  ]
+}

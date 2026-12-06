@@ -1,0 +1,291 @@
+{
+  "description": "normalizeAnswer: failures",
+  "cases": [
+    {
+      "name": "refusal",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "refusal"
+      },
+      "expected": {
+        "failure": "refusal"
+      }
+    },
+    {
+      "name": "missing answer",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "expected": {
+        "failure": "missing_answer"
+      }
+    },
+    {
+      "name": "null answer",
+      "question": {
+        "type": "bool",
+        "instructions": "Does the recipient need to reply?"
+      },
+      "raw": null,
+      "expected": {
+        "failure": "wrong_type"
+      }
+    },
+    {
+      "name": "wrong type",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "score"
+      },
+      "expected": {
+        "failure": "wrong_type"
+      }
+    },
+    {
+      "name": "no probabilities",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "confidence": 0.99,
+        "label": "payments"
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "missing option",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "payments": 1,
+          "misc": 0
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "sum too large",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "payments": 0.8,
+          "misc": 0.8,
+          "support": 0.8
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "probability above one",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "payments": 1.1,
+          "misc": 0,
+          "support": 0
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "extra key",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick",
+        "criteria": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "left": 0.5,
+          "right": 0.5,
+          "up": 0
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "unknown key",
+      "question": {
+        "type": "choice",
+        "instructions": "Pick",
+        "criteria": {
+          "left": "Left",
+          "right": "Right"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "probabilities": {
+          "left": 0.5,
+          "up": 0.5
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "label disagrees with winner",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "label": "misc",
+        "probabilities": {
+          "payments": 0.8,
+          "misc": 0.2,
+          "support": 0
+        }
+      },
+      "expected": {
+        "failure": "invalid_label"
+      }
+    },
+    {
+      "name": "non-string label",
+      "question": {
+        "type": "choice",
+        "instructions": "Route",
+        "criteria": {
+          "payments": "Payments",
+          "misc": "Other",
+          "support": "Tech support"
+        }
+      },
+      "raw": {
+        "type": "choice",
+        "label": 1,
+        "probabilities": {
+          "payments": 0.8,
+          "misc": 0.2,
+          "support": 0
+        }
+      },
+      "expected": {
+        "failure": "invalid_label"
+      }
+    },
+    {
+      "name": "score sum off by more than 0.005",
+      "question": {
+        "type": "score",
+        "instructions": "Urgency",
+        "criteria": [
+          "Low",
+          "Medium",
+          "High"
+        ]
+      },
+      "raw": {
+        "type": "score",
+        "probabilities": {
+          "0": 0.3,
+          "1": 0.3,
+          "2": 0.3
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    },
+    {
+      "name": "score missing a level",
+      "question": {
+        "type": "score",
+        "instructions": "Urgency",
+        "criteria": [
+          "Low",
+          "Medium",
+          "High"
+        ]
+      },
+      "raw": {
+        "type": "score",
+        "probabilities": {
+          "0": 0.5,
+          "1": 0.5
+        }
+      },
+      "expected": {
+        "failure": "invalid_probabilities"
+      }
+    }
+  ]
+}

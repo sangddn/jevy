@@ -1,0 +1,21 @@
+{
+  "description": "Missing colon after a header key",
+  "source": "flow X 1.0.0 {\n    model \"a\"\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY002",
+        "severity": "error",
+        "span": {
+          "line": 2,
+          "col": 11,
+          "endLine": 2,
+          "endCol": 14
+        },
+        "message": "Expected \":\", found \"a\""
+      }
+    ],
+    "analysis": null
+  }
+}

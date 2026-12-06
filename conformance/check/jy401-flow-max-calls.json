@@ -1,0 +1,31 @@
+{
+  "description": "Flow max_calls below the worst path",
+  "source": "flow Diamond 1.0.0 {\n  model: \"typesafe/jev-1.14\"\n  escalate_model: \"openai/gpt-6-luna\"\n  max_state_tokens: 100\n  max_calls: 1\n}\ninput { flag: boolean }\noutput { value: string }\nstart -> fork\nguard fork { when input.flag -> left else -> right }\njudge left {\n  state: [input.flag]\n  q: bool { ask: \"a\" true: \"y\" false: \"n\" min_confidence: 0.8 }\n  on uncertain -> shared\n  on error -> expensive\n  route { else -> shared }\n}\njudge right {\n  state: [input.flag]\n  q: bool { ask: \"b\" true: \"y\" false: \"n\" default: false }\n  route { else -> shared }\n}\njudge shared {\n  state: [input.flag]\n  q: bool { ask: \"c\" true: \"y\" false: \"n\" default: false }\n  route { else -> return { value: \"shared\" } }\n}\nescalate expensive {\n  model: \"example/chat\"\n  state: [input.flag]\n  ask: \"fallback\"\n  returns: output\n  max_output_tokens: 100\n  on error -> return { value: \"err\" }\n}",
+  "policy": {
+    "pricing": {
+      "example/chat": {
+        "kind": "chat",
+        "inputPerM": 4,
+        "outputPerM": 20,
+        "p95Ms": 10000
+      }
+    }
+  },
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY401",
+        "message": "Worst path needs 2 calls, budget is 1",
+        "span": {
+          "line": 5,
+          "col": 3,
+          "endLine": 5,
+          "endCol": 12
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,426 @@
+import { BUILTINS, RESERVED, type Arm, type Entry, type Expr, type Field, type Named, type Program, type Question, type RawNode, type Routing, type Scalar, type State, type Target, type TypeExpr } from "./ast.js";
+import { SyntaxDiagnostic, type Span } from "./diagnostics.js";
+import { lex, type Token } from "./lexer.js";
+
+class Parser {
+  private readonly tokens: ReturnType<typeof lex>;
+  private queue: Token[] = [];
+  private last?: Token;
+
+  constructor(source: string) { this.tokens = lex(source); }
+
+  private peek(index = 0): Token {
+    while (this.queue.length <= index) {
+      const next = this.tokens.next();
+      if (next.done) return this.queue.at(-1) ?? this.last!;
+      this.queue.push(next.value);
+    }
+    return this.queue[index];
+  }
+
+  private take(): Token {
+    this.last = this.peek();
+    this.queue.shift();
+    return this.last;
+  }
+
+  private at(text: string, lookahead = 0): boolean {
+    const token = this.peek(lookahead);
+    return (token.kind === "IDENT" || token.kind === "punct") && token.text === text;
+  }
+
+  private eat(text: string): boolean {
+    if (!this.at(text)) return false;
+    this.take();
+    return true;
+  }
+
+  private error(expected: string, code = "JY002"): never {
+    const { kind, text, span } = this.peek();
+    throw new SyntaxDiagnostic({ code, severity: "error", span,
+      message: `Expected ${expected}, found ${kind === "EOF" ? "end of input" : JSON.stringify(text)}` });
+  }
+
+  private expect(text: string): Token {
+    return this.at(text) ? this.take() : this.error(JSON.stringify(text));
+  }
+
+  private span(start: Span): Span {
+    const { endLine, endCol } = this.last!.span;
+    return { line: start.line, col: start.col, endLine, endCol };
+  }
+
+  private name(allowReserved = false): Named {
+    if (this.peek().kind !== "IDENT" || (!allowReserved && RESERVED.has(this.peek().text)))
+      return this.error("identifier");
+    const { text, span } = this.take();
+    return { name: text, span };
+  }
+
+  private string(block = true): string {
+    const { kind } = this.peek();
+    return kind === "STRING" || (block && kind === "BLOCK") ? this.take().text : this.error("string literal");
+  }
+
+  private number(): number {
+    return this.peek().kind === "NUMBER" ? Number(this.take().text) : this.error("number");
+  }
+
+  private literal(): Scalar {
+    switch (this.peek().kind) {
+      case "STRING": return this.string(false);
+      case "NUMBER": return this.number();
+      default:
+        if (this.eat("true")) return true;
+        if (this.eat("false")) return false;
+        if (this.eat("null")) return null;
+        return this.error("literal");
+    }
+  }
+
+  private list<T>(end: string, parse: () => T, nonempty = false): T[] {
+    const items: T[] = [];
+    if (nonempty || !this.at(end)) {
+      do { items.push(parse()); this.eat(","); } while (!this.at(end));
+    }
+    this.expect(end);
+    return items;
+  }
+
+  private prop<T>(name: string, value: () => T): Entry<T> {
+    const { span } = this.expect(name);
+    this.expect(":");
+    return { name, span, value: value() };
+  }
+
+  program(): Program {
+    this.expect("flow");
+    const flow = this.name();
+    if (this.peek().kind !== "VERSION") this.error("version MAJOR.MINOR.PATCH", "JY003");
+    const version = this.take().text;
+    // Keep the lexer independent of semantic-version validity.
+    if (!/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(version)
+      || (this.at(".") && this.peek().span.col === this.last!.span.endCol)) {
+      throw new SyntaxDiagnostic({ code: "JY003", severity: "error", span: this.last!.span, message: "Invalid version" });
+    }
+    this.expect("{");
+    const header = this.list("}", (): Entry<string | number> => {
+      const name = this.peek().text;
+      switch (name) {
+        case "model": case "escalate_model": return this.prop(name, () => this.string());
+        case "max_calls": case "max_cost_usd": case "max_state_tokens":
+          return this.prop(name, () => this.number());
+        case "data_collection": return this.prop(name, () => {
+          if (!this.at("deny") && !this.at("allow")) this.error('"deny" or "allow"');
+          return this.take().text;
+        });
+        default: return this.error("header property");
+      }
+    });
+    const types: Entry<TypeExpr>[] = [];
+    while (this.eat("type")) {
+      const name = this.name();
+      this.expect("=");
+      types.push({ ...name, value: this.type() });
+      this.eat(",");
+    }
+    this.expect("input");
+    const input = this.fields();
+    this.expect("output");
+    const output = this.fields();
+    this.expect("start");
+    this.expect("->");
+    const start = this.name(true);
+    const nodes = [this.node()];
+    while (this.peek().kind !== "EOF") {
+      this.eat(",");
+      if (this.peek().kind === "EOF") break;
+      nodes.push(this.node());
+    }
+    return { ...flow, version, header, types, input, output, start, nodes };
+  }
+
+  private fields(): Field[] {
+    this.expect("{");
+    return this.list("}", () => {
+      const field = this.name();
+      this.expect(":");
+      const type = this.type();
+      const sensitive = this.eat("@");
+      if (sensitive) this.expect("sensitive");
+      const value = this.eat("=") ? this.literal() : undefined;
+      return { ...field, type, sensitive, default: value };
+    });
+  }
+
+  private type(): TypeExpr {
+    const first = this.postfixType();
+    if (!this.eat("|")) return first;
+    const members = [first];
+    do members.push(this.postfixType()); while (this.eat("|"));
+    return { kind: "union", members, span: this.span(first.span) };
+  }
+
+  private postfixType(): TypeExpr {
+    const { span } = this.peek();
+    let result: TypeExpr;
+    if (this.eat("(")) {
+      result = this.type();
+      this.expect(")");
+    } else if (this.at("{")) {
+      result = { kind: "record", fields: this.fields(), span: this.span(span) };
+    } else if (this.peek().kind === "STRING") {
+      result = { kind: "literal", value: this.string(false), span };
+    } else {
+      const { name } = this.name();
+      result = name === "string" || name === "number" || name === "boolean"
+        ? { kind: name, span } : { kind: "alias", name, span };
+    }
+    while (this.eat("[")) {
+      this.expect("]");
+      result = { kind: "array", item: result, span: this.span(span) };
+    }
+    if (this.eat("?")) result = { kind: "optional", item: result, span: this.span(span) };
+    return result;
+  }
+
+  private node(): RawNode {
+    if (!["guard", "leaf", "judge", "escalate"].some(k => this.at(k))) this.error("node declaration");
+    const kind = this.take().text;
+    const node = this.name(true);
+    this.expect("{");
+    let result: RawNode;
+    if (kind === "leaf") {
+      if (!this.at("return")) this.error('"return"');
+      result = { ...node, kind, target: this.target() };
+    } else if (kind === "guard") {
+      result = { ...node, kind, arms: this.arms() };
+    } else {
+      const model = this.at("model") && !this.questionAhead() ? this.prop("model", () => this.string()) : undefined;
+      this.expect("state");
+      this.expect(":");
+      const state = this.state();
+      this.eat(",");
+      if (kind === "escalate") {
+        const ask = this.ask();
+        this.expect("returns"); this.expect(":");
+        const returns = this.eat("output") ? undefined : this.type();
+        this.eat(",");
+        const maxOutputTokens = this.at("max_output_tokens") ? this.prop("max_output_tokens", () => this.number()) : undefined;
+        if (maxOutputTokens) this.eat(",");
+        const then = this.eat("then") ? this.arrow() : undefined;
+        this.expect("on"); this.expect("error");
+        result = { ...node, kind, model, state, ask, returns, maxOutputTokens, then, error: this.arrow() };
+      } else {
+        const opts: Entry<number>[] = [];
+        while (this.thresholdAhead() && !this.questionAhead()) {
+          opts.push(this.prop(this.peek().text, () => this.number()));
+          this.eat(",");
+        }
+        const questions = [this.question()];
+        this.eat(",");
+        while (this.questionAhead()) {
+          questions.push(this.question());
+          this.eat(",");
+        }
+        let uncertain: Target | undefined, error: Target | undefined;
+        if (this.eat("on")) {
+          if (this.eat("uncertain")) {
+            uncertain = this.arrow();
+            if (this.eat("on")) { this.expect("error"); error = this.arrow(); }
+          } else { this.expect("error"); error = this.arrow(); }
+        }
+        let routing: Routing;
+        if (this.eat("match")) {
+          const question = this.name(true);
+          this.expect("{");
+          routing = { kind: "match", question, branches: this.list("}", () => {
+            const option = this.name();
+            this.expect("->");
+            return { ...option, value: this.target() };
+          }, true) };
+        } else {
+          this.expect("route"); this.expect("{");
+          routing = { kind: "route", arms: this.arms() };
+          this.expect("}");
+        }
+        result = { ...node, kind: "judge", model, state, questions, opts, uncertain, error, routing };
+      }
+    }
+    this.eat(",");
+    this.expect("}");
+    return result;
+  }
+
+  private arrow(): Target {
+    this.expect("->");
+    const target = this.target();
+    this.eat(",");
+    return target;
+  }
+
+  private arms(): Arm[] {
+    const arms: Arm[] = [];
+    while (this.at("when")) {
+      const { span } = this.take();
+      arms.push({ span, test: this.expr(), target: this.arrow() });
+    }
+    const { span } = this.expect("else");
+    return [...arms, { span, target: this.arrow() }];
+  }
+
+  private target(): Target {
+    if (this.at("return")) {
+      const { span } = this.take();
+      const expr = this.expr();
+      return { kind: "return", expr, span: this.span(span) };
+    }
+    return { kind: "goto", ...this.name(true) };
+  }
+
+  private state(): State {
+    if (this.eat("[")) return this.list("]", () => {
+      const root = this.expect("input");
+      this.expect(".");
+      const key = this.name();
+      const base: Expr = { kind: "name", name: "input", span: root.span };
+      const value: Expr = { kind: "field", base, name: key.name, span: this.span(root.span) };
+      return { ...key, value };
+    }, true);
+    this.expect("{");
+    return this.list("}", () => {
+      const key = this.name();
+      this.expect(":");
+      return { ...key, value: this.expr() };
+    }, true);
+  }
+
+  private questionAhead(): boolean {
+    return this.peek().kind === "IDENT" && this.at(":", 1)
+      && ["choice", "bool", "score"].some(k => this.at(k, 2)) && this.at("{", 3);
+  }
+
+  private thresholdAhead(): boolean { return this.at("min_confidence") || this.at("min_margin"); }
+
+  private ask(): Entry<string> {
+    const ask = this.prop("ask", () => this.string());
+    this.eat(",");
+    return ask;
+  }
+
+  private question(): Question {
+    const q = this.name(true);
+    this.expect(":");
+    if (!["choice", "bool", "score"].some(k => this.at(k))) this.error("question kind");
+    const kind = this.take().text;
+    this.expect("{");
+    const ask = this.ask();
+    const opts: Entry<Scalar>[] = [];
+    let question: Question;
+    if (kind === "choice") {
+      this.expect("options"); this.expect("{");
+      const options = this.list("}", () => {
+        const key = this.name();
+        this.expect(":");
+        return { ...key, value: this.string() };
+      }); // cardinality is checked by JY008
+      question = { ...q, kind, ask, opts, options };
+    } else if (kind === "bool") {
+      const yes = this.at("true") ? this.prop("true", () => this.string()) : undefined;
+      this.eat(",");
+      const no = yes ? this.prop("false", () => this.string()) : undefined;
+      question = { ...q, kind, ask, opts, yes, no };
+    } else {
+      this.expect("levels"); this.expect("[");
+      const levels = this.list("]", () => {
+        const { span } = this.peek();
+        return { name: "", span, value: this.string() };
+      });
+      question = { ...q, kind: "score", ask, opts, levels };
+    }
+    this.eat(",");
+    while (!this.at("}")) {
+      if (this.thresholdAhead()) opts.push(this.prop(this.peek().text, () => this.number()));
+      else if (this.at("default")) opts.push(this.prop("default", () => {
+        if (this.at("true") || this.at("false") || this.peek().kind === "NUMBER") return this.literal();
+        return this.name().name;
+      }));
+      else this.error("question option or }");
+      this.eat(",");
+    }
+    this.expect("}");
+    return question;
+  }
+
+  private expr(): Expr { return this.chain(() => this.and(), "or"); }
+  private and(): Expr { return this.chain(() => this.not(), "and"); }
+
+  private not(): Expr {
+    if (!this.at("not")) return this.cmp();
+    const { span } = this.take();
+    const operand = this.not();
+    return { kind: "not", operand, span: this.span(span) };
+  }
+
+  private cmp(): Expr {
+    const left = this.coalesce();
+    let op = this.peek().text;
+    if (this.at("not") && this.at("in", 1)) {
+      this.take(); this.take(); op = "not in";
+    } else if (["==", "!=", "<", "<=", ">", ">=", "in"].some(p => this.at(p))) this.take();
+    else return left;
+    const right = this.coalesce();
+    return { kind: "binary", op, left, right, span: this.span(left.span) };
+  }
+
+  private coalesce(): Expr { return this.chain(() => this.post(), "??"); }
+
+  private chain(parse: () => Expr, op: string): Expr {
+    let left = parse();
+    while (this.eat(op)) {
+      const right = parse();
+      left = { kind: "binary", op, left, right, span: this.span(left.span) };
+    }
+    return left;
+  }
+
+  private post(): Expr {
+    let base = this.primary();
+    while (this.eat(".")) {
+      const field = this.name();
+      base = { kind: "field", base, name: field.name, span: this.span(base.span) };
+    }
+    return base;
+  }
+
+  private primary(): Expr {
+    const { span, kind } = this.peek();
+    if (this.eat("(")) {
+      const expr = this.expr();
+      this.expect(")");
+      return { ...expr, span: this.span(span) };
+    }
+    if (this.eat("[")) {
+      const items = this.list("]", () => this.expr());
+      return { kind: "array", items, span: this.span(span) };
+    }
+    if (this.eat("{")) {
+      const fields = this.list("}", () => {
+        const key = this.name();
+        this.expect(":");
+        return { ...key, value: this.expr() };
+      });
+      return { kind: "record", fields, span: this.span(span) };
+    }
+    if (kind === "NUMBER" || kind === "STRING" || this.at("true") || this.at("false") || this.at("null"))
+      return { kind: "literal", value: this.literal(), span };
+    const name = this.name(this.at("input") || this.at("answer")).name;
+    if (BUILTINS.has(name) && this.eat("(")) {
+      const args = this.list(")", () => this.expr(), true);
+      return { kind: "call", name, args, span: this.span(span) };
+    }
+    return { kind: "name", name, span };
+  }
+}
+
+export function parseFlow(source: string): Program { return new Parser(source).program(); }

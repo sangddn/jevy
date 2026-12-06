@@ -1,0 +1,10 @@
+{
+  "judge": {
+    "read_alert": {
+      "security": { "type": "bool", "p": 0.02 },
+      "data_loss": { "type": "bool", "p": 0.04 },
+      "customers_hit": { "type": "bool", "p": 0.97 },
+      "flapping": { "type": "bool", "p": 0.03 }
+    }
+  }
+}

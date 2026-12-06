@@ -1,0 +1,21 @@
+{
+  "description": "Header model must be a literal string",
+  "source": "flow X 1.0.0 {\n    model: input.x\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY002",
+        "severity": "error",
+        "span": {
+          "line": 2,
+          "col": 12,
+          "endLine": 2,
+          "endCol": 17
+        },
+        "message": "Expected string literal, found \"input\""
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "Union literals must conform to output",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Pick = { value: \"card\" } | { value: \"wire\" }\ninput { x: string }\noutput { value: \"card\" | \"cash\" }\nstart -> decide_payment\nescalate decide_payment {\n  state: [input.x]\n  ask: \"Which payment method?\"\n  returns: Pick\n  then -> return { value: answer.value }\n  on error -> return { value: \"cash\" }\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Return does not conform to output",
+        "span": {
+          "line": 10,
+          "col": 11,
+          "endLine": 10,
+          "endCol": 41
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

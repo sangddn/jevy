@@ -1,0 +1,21 @@
+{
+  "description": "Unknown input field",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: input.missing } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY201",
+        "message": "Unknown field \"input.missing\"",
+        "span": {
+          "line": 5,
+          "col": 26,
+          "endLine": 5,
+          "endCol": 39
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

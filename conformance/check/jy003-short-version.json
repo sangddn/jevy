@@ -1,0 +1,21 @@
+{
+  "description": "Versions need MAJOR.MINOR.PATCH",
+  "source": "flow Test 0.1 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY003",
+        "severity": "error",
+        "span": {
+          "line": 1,
+          "col": 11,
+          "endLine": 1,
+          "endCol": 14
+        },
+        "message": "Expected version MAJOR.MINOR.PATCH, found \"0.1\""
+      }
+    ],
+    "analysis": null
+  }
+}

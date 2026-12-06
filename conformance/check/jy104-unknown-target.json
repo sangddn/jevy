@@ -1,0 +1,32 @@
+{
+  "description": "Unknown start target",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> missing\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY104",
+        "message": "Unknown target \"missing\"",
+        "span": {
+          "line": 4,
+          "col": 10,
+          "endLine": 4,
+          "endCol": 17
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY102",
+        "message": "Unreachable node \"a\"",
+        "span": {
+          "line": 5,
+          "col": 6,
+          "endLine": 5,
+          "endCol": 7
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

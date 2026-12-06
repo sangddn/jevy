@@ -1,0 +1,1032 @@
+{
+  "description": "Runs of examples/pr-review-gate.jevy",
+  "source": "flow PrReviewGate 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput { lane: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\" }\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return { lane: \"security_review\" }\n  when input.has_migration or input.lines_changed > 400 -> human_review\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> human_review\n  on error -> human_review\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return { lane: \"request_changes\" }\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: \"auto_approve\" }\n    else -> human_review\n  }\n}\n\nleaf human_review { return { lane: \"human_review\" } }\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "public fixture",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 32,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {
+        "evaluate_change": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evaluate_change",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "breaking_risk": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "test_adequacy": {
+              "type": "choice",
+              "probabilities": {
+                "adequate": 0.95,
+                "missing": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "auto_approve"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evaluate_change"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evaluate_change",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evaluate_change",
+              "model": "mock",
+              "answers": {
+                "breaking_risk": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "test_adequacy": {
+                  "p": 0.95,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.28639695711595625,
+                  "probabilities": {
+                    "adequate": 0.95,
+                    "missing": 0.05
+                  },
+                  "label": "adequate",
+                  "confidence": 0.8999999999999999,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "summary",
+                  "expression": "input.summary"
+                },
+                {
+                  "name": "test_summary",
+                  "expression": "input.test_summary"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when breaking_risk or test_adequacy == \"missing\"",
+                  "taken": false
+                },
+                {
+                  "text": "when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 2",
+              "next": "evaluate_change:return:when 2"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evaluate_change",
+              "output": {
+                "lane": "auto_approve"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "auth change bypasses the model",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 32,
+        "touches_auth": true,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "lane": "security_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": true
+                }
+              ],
+              "next": "hard_rules:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "hard_rules",
+              "output": {
+                "lane": "security_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "protected path bypasses the model",
+      "input": {
+        "changed_paths": [
+          "security/policy.yml"
+        ],
+        "lines_changed": 32,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "lane": "security_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": true
+                }
+              ],
+              "next": "hard_rules:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "hard_rules",
+              "output": {
+                "lane": "security_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "migration bypasses the model",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 32,
+        "touches_auth": false,
+        "has_migration": true,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "lane": "human_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": 1,
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": true
+                }
+              ],
+              "next": "human_review"
+            },
+            {
+              "kind": "return",
+              "nodeId": "human_review",
+              "output": {
+                "lane": "human_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "large change bypasses the model",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 401,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "lane": "human_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": 1,
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": true
+                }
+              ],
+              "next": "human_review"
+            },
+            {
+              "kind": "return",
+              "nodeId": "human_review",
+              "output": {
+                "lane": "human_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "breaking change",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 28,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {
+        "evaluate_change": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evaluate_change",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "breaking_risk": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "test_adequacy": {
+              "type": "choice",
+              "probabilities": {
+                "adequate": 0.95,
+                "missing": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "request_changes"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evaluate_change"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evaluate_change",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evaluate_change",
+              "model": "mock",
+              "answers": {
+                "breaking_risk": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "test_adequacy": {
+                  "p": 0.95,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.28639695711595625,
+                  "probabilities": {
+                    "adequate": 0.95,
+                    "missing": 0.05
+                  },
+                  "label": "adequate",
+                  "confidence": 0.8999999999999999,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "summary",
+                  "expression": "input.summary"
+                },
+                {
+                  "name": "test_summary",
+                  "expression": "input.test_summary"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when breaking_risk or test_adequacy == \"missing\"",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "evaluate_change:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evaluate_change",
+              "output": {
+                "lane": "request_changes"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "missing tests",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 28,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {
+        "evaluate_change": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evaluate_change",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "breaking_risk": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "test_adequacy": {
+              "type": "choice",
+              "probabilities": {
+                "adequate": 0.08,
+                "missing": 0.92
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "request_changes"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evaluate_change"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evaluate_change",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evaluate_change",
+              "model": "mock",
+              "answers": {
+                "breaking_risk": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "test_adequacy": {
+                  "p": 0.92,
+                  "margin": 0.8400000000000001,
+                  "entropy": 0.4021791902022728,
+                  "probabilities": {
+                    "adequate": 0.08,
+                    "missing": 0.92
+                  },
+                  "label": "missing",
+                  "confidence": 0.8400000000000001,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "summary",
+                  "expression": "input.summary"
+                },
+                {
+                  "name": "test_summary",
+                  "expression": "input.test_summary"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when breaking_risk or test_adequacy == \"missing\"",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "evaluate_change:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evaluate_change",
+              "output": {
+                "lane": "request_changes"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "too large for automatic approval",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 61,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {
+        "evaluate_change": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evaluate_change",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "breaking_risk": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "test_adequacy": {
+              "type": "choice",
+              "probabilities": {
+                "adequate": 0.95,
+                "missing": 0.05
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "human_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evaluate_change"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evaluate_change",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evaluate_change",
+              "model": "mock",
+              "answers": {
+                "breaking_risk": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "test_adequacy": {
+                  "p": 0.95,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.28639695711595625,
+                  "probabilities": {
+                    "adequate": 0.95,
+                    "missing": 0.05
+                  },
+                  "label": "adequate",
+                  "confidence": 0.8999999999999999,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "summary",
+                  "expression": "input.summary"
+                },
+                {
+                  "name": "test_summary",
+                  "expression": "input.test_summary"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when breaking_risk or test_adequacy == \"missing\"",
+                  "taken": false
+                },
+                {
+                  "text": "when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "else",
+              "next": "human_review"
+            },
+            {
+              "kind": "return",
+              "nodeId": "human_review",
+              "output": {
+                "lane": "human_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "uncertain coverage",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 28,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {
+        "evaluate_change": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evaluate_change",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "breaking_risk": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "test_adequacy": {
+              "type": "choice",
+              "probabilities": {
+                "adequate": 0.58,
+                "missing": 0.42
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "human_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evaluate_change"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evaluate_change",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evaluate_change",
+              "model": "mock",
+              "answers": {
+                "breaking_risk": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "test_adequacy": {
+                  "p": 0.58,
+                  "margin": 0.15999999999999998,
+                  "entropy": 0.9814538950336537,
+                  "probabilities": {
+                    "adequate": 0.58,
+                    "missing": 0.42
+                  },
+                  "label": "adequate",
+                  "confidence": 0.15999999999999992,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "summary",
+                  "expression": "input.summary"
+                },
+                {
+                  "name": "test_summary",
+                  "expression": "input.test_summary"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "human_review"
+            },
+            {
+              "kind": "return",
+              "nodeId": "human_review",
+              "output": {
+                "lane": "human_review"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "network failure takes the human-review path",
+      "input": {
+        "changed_paths": [
+          "src/display/filename.ts",
+          "test/display/filename.test.ts"
+        ],
+        "lines_changed": 32,
+        "touches_auth": false,
+        "has_migration": false,
+        "summary": "Fix a tooltip that drops the final character of filenames ending in an emoji. Stored filenames and public APIs do not change.",
+        "test_summary": "Adds a regression test for a trailing emoji and retains the existing tests for ASCII and empty names."
+      },
+      "responses": {
+        "evaluate_change": {
+          "error": "network"
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "human_review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "hard_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])",
+                  "taken": false
+                },
+                {
+                  "text": "when input.has_migration or input.lines_changed > 400",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evaluate_change"
+            },
+            {
+              "responseModel": null,
+              "responseId": null,
+              "provider": "mock",
+              "costUsd": null,
+              "inputTokens": null,
+              "outputTokens": null,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evaluate_change",
+              "model": "mock",
+              "answers": {},
+              "projection": [
+                {
+                  "name": "summary",
+                  "expression": "input.summary"
+                },
+                {
+                  "name": "test_summary",
+                  "expression": "input.test_summary"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "human_review",
+              "failure": {
+                "code": "network",
+                "questions": [
+                  "breaking_risk",
+                  "test_adequacy"
+                ],
+                "details": {
+                  "breaking_risk": "network",
+                  "test_adequacy": "network"
+                },
+                "request": true
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "human_review",
+              "output": {
+                "lane": "human_review"
+              }
+            }
+          ],
+          "totalCostUsd": null,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PrReviewGate",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

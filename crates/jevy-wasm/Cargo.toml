@@ -1,0 +1,15 @@
+[package]
+name = "jevy-wasm"
+description = "WebAssembly bindings for jevy-core (browsers, Node, Deno, Bun, Workers)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jevy-core.workspace = true
+wasm-bindgen = "0.2"
+js-sys = "0.3"

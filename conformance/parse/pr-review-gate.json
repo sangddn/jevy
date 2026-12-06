@@ -1,0 +1,969 @@
+{
+  "description": "AST of examples/pr-review-gate.jevy",
+  "source": "flow PrReviewGate 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput { lane: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\" }\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return { lane: \"security_review\" }\n  when input.has_migration or input.lines_changed > 400 -> human_review\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> human_review\n  on error -> human_review\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return { lane: \"request_changes\" }\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: \"auto_approve\" }\n    else -> human_review\n  }\n}\n\nleaf human_review { return { lane: \"human_review\" } }\n",
+  "expected": {
+    "name": "PrReviewGate",
+    "span": {
+      "line": 1,
+      "col": 6,
+      "endLine": 1,
+      "endCol": 18
+    },
+    "version": "0.1.0",
+    "header": [
+      {
+        "name": "max_calls",
+        "span": {
+          "line": 2,
+          "col": 3,
+          "endLine": 2,
+          "endCol": 12
+        },
+        "value": 1
+      }
+    ],
+    "types": [],
+    "input": [
+      {
+        "name": "changed_paths",
+        "span": {
+          "line": 6,
+          "col": 3,
+          "endLine": 6,
+          "endCol": 16
+        },
+        "type": {
+          "kind": "array",
+          "item": {
+            "kind": "string",
+            "span": {
+              "line": 6,
+              "col": 18,
+              "endLine": 6,
+              "endCol": 24
+            }
+          },
+          "span": {
+            "line": 6,
+            "col": 18,
+            "endLine": 6,
+            "endCol": 26
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "lines_changed",
+        "span": {
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 16
+        },
+        "type": {
+          "kind": "number",
+          "span": {
+            "line": 7,
+            "col": 18,
+            "endLine": 7,
+            "endCol": 24
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "touches_auth",
+        "span": {
+          "line": 8,
+          "col": 3,
+          "endLine": 8,
+          "endCol": 15
+        },
+        "type": {
+          "kind": "boolean",
+          "span": {
+            "line": 8,
+            "col": 17,
+            "endLine": 8,
+            "endCol": 24
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "has_migration",
+        "span": {
+          "line": 9,
+          "col": 3,
+          "endLine": 9,
+          "endCol": 16
+        },
+        "type": {
+          "kind": "boolean",
+          "span": {
+            "line": 9,
+            "col": 18,
+            "endLine": 9,
+            "endCol": 25
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "summary",
+        "span": {
+          "line": 10,
+          "col": 3,
+          "endLine": 10,
+          "endCol": 10
+        },
+        "type": {
+          "kind": "string",
+          "span": {
+            "line": 10,
+            "col": 12,
+            "endLine": 10,
+            "endCol": 18
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "test_summary",
+        "span": {
+          "line": 11,
+          "col": 3,
+          "endLine": 11,
+          "endCol": 15
+        },
+        "type": {
+          "kind": "string",
+          "span": {
+            "line": 11,
+            "col": 17,
+            "endLine": 11,
+            "endCol": 23
+          }
+        },
+        "sensitive": false
+      }
+    ],
+    "output": [
+      {
+        "name": "lane",
+        "span": {
+          "line": 14,
+          "col": 10,
+          "endLine": 14,
+          "endCol": 14
+        },
+        "type": {
+          "kind": "union",
+          "members": [
+            {
+              "kind": "literal",
+              "value": "auto_approve",
+              "span": {
+                "line": 14,
+                "col": 16,
+                "endLine": 14,
+                "endCol": 30
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "request_changes",
+              "span": {
+                "line": 14,
+                "col": 33,
+                "endLine": 14,
+                "endCol": 50
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "security_review",
+              "span": {
+                "line": 14,
+                "col": 53,
+                "endLine": 14,
+                "endCol": 70
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "human_review",
+              "span": {
+                "line": 14,
+                "col": 73,
+                "endLine": 14,
+                "endCol": 87
+              }
+            }
+          ],
+          "span": {
+            "line": 14,
+            "col": 16,
+            "endLine": 14,
+            "endCol": 87
+          }
+        },
+        "sensitive": false
+      }
+    ],
+    "start": {
+      "name": "hard_rules",
+      "span": {
+        "line": 15,
+        "col": 10,
+        "endLine": 15,
+        "endCol": 20
+      }
+    },
+    "nodes": [
+      {
+        "name": "hard_rules",
+        "span": {
+          "line": 17,
+          "col": 7,
+          "endLine": 17,
+          "endCol": 17
+        },
+        "kind": "guard",
+        "arms": [
+          {
+            "span": {
+              "line": 18,
+              "col": 3,
+              "endLine": 18,
+              "endCol": 7
+            },
+            "test": {
+              "kind": "binary",
+              "op": "or",
+              "left": {
+                "kind": "field",
+                "base": {
+                  "kind": "name",
+                  "name": "input",
+                  "span": {
+                    "line": 18,
+                    "col": 8,
+                    "endLine": 18,
+                    "endCol": 13
+                  }
+                },
+                "name": "touches_auth",
+                "span": {
+                  "line": 18,
+                  "col": 8,
+                  "endLine": 18,
+                  "endCol": 26
+                }
+              },
+              "right": {
+                "kind": "call",
+                "name": "any_in",
+                "args": [
+                  {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "input",
+                      "span": {
+                        "line": 18,
+                        "col": 37,
+                        "endLine": 18,
+                        "endCol": 42
+                      }
+                    },
+                    "name": "changed_paths",
+                    "span": {
+                      "line": 18,
+                      "col": 37,
+                      "endLine": 18,
+                      "endCol": 56
+                    }
+                  },
+                  {
+                    "kind": "array",
+                    "items": [
+                      {
+                        "kind": "literal",
+                        "value": "security/policy.yml",
+                        "span": {
+                          "line": 18,
+                          "col": 59,
+                          "endLine": 18,
+                          "endCol": 80
+                        }
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "auth/permissions.ts",
+                        "span": {
+                          "line": 18,
+                          "col": 82,
+                          "endLine": 18,
+                          "endCol": 103
+                        }
+                      }
+                    ],
+                    "span": {
+                      "line": 18,
+                      "col": 58,
+                      "endLine": 18,
+                      "endCol": 104
+                    }
+                  }
+                ],
+                "span": {
+                  "line": 18,
+                  "col": 30,
+                  "endLine": 18,
+                  "endCol": 105
+                }
+              },
+              "span": {
+                "line": 18,
+                "col": 8,
+                "endLine": 18,
+                "endCol": 105
+              }
+            },
+            "target": {
+              "kind": "return",
+              "expr": {
+                "kind": "record",
+                "fields": [
+                  {
+                    "name": "lane",
+                    "span": {
+                      "line": 19,
+                      "col": 17,
+                      "endLine": 19,
+                      "endCol": 21
+                    },
+                    "value": {
+                      "kind": "literal",
+                      "value": "security_review",
+                      "span": {
+                        "line": 19,
+                        "col": 23,
+                        "endLine": 19,
+                        "endCol": 40
+                      }
+                    }
+                  }
+                ],
+                "span": {
+                  "line": 19,
+                  "col": 15,
+                  "endLine": 19,
+                  "endCol": 42
+                }
+              },
+              "span": {
+                "line": 19,
+                "col": 8,
+                "endLine": 19,
+                "endCol": 42
+              }
+            }
+          },
+          {
+            "span": {
+              "line": 20,
+              "col": 3,
+              "endLine": 20,
+              "endCol": 7
+            },
+            "test": {
+              "kind": "binary",
+              "op": "or",
+              "left": {
+                "kind": "field",
+                "base": {
+                  "kind": "name",
+                  "name": "input",
+                  "span": {
+                    "line": 20,
+                    "col": 8,
+                    "endLine": 20,
+                    "endCol": 13
+                  }
+                },
+                "name": "has_migration",
+                "span": {
+                  "line": 20,
+                  "col": 8,
+                  "endLine": 20,
+                  "endCol": 27
+                }
+              },
+              "right": {
+                "kind": "binary",
+                "op": ">",
+                "left": {
+                  "kind": "field",
+                  "base": {
+                    "kind": "name",
+                    "name": "input",
+                    "span": {
+                      "line": 20,
+                      "col": 31,
+                      "endLine": 20,
+                      "endCol": 36
+                    }
+                  },
+                  "name": "lines_changed",
+                  "span": {
+                    "line": 20,
+                    "col": 31,
+                    "endLine": 20,
+                    "endCol": 50
+                  }
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": 400,
+                  "span": {
+                    "line": 20,
+                    "col": 53,
+                    "endLine": 20,
+                    "endCol": 56
+                  }
+                },
+                "span": {
+                  "line": 20,
+                  "col": 31,
+                  "endLine": 20,
+                  "endCol": 56
+                }
+              },
+              "span": {
+                "line": 20,
+                "col": 8,
+                "endLine": 20,
+                "endCol": 56
+              }
+            },
+            "target": {
+              "kind": "goto",
+              "name": "human_review",
+              "span": {
+                "line": 20,
+                "col": 60,
+                "endLine": 20,
+                "endCol": 72
+              }
+            }
+          },
+          {
+            "span": {
+              "line": 21,
+              "col": 3,
+              "endLine": 21,
+              "endCol": 7
+            },
+            "target": {
+              "kind": "goto",
+              "name": "evaluate_change",
+              "span": {
+                "line": 21,
+                "col": 11,
+                "endLine": 21,
+                "endCol": 26
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "evaluate_change",
+        "span": {
+          "line": 24,
+          "col": 7,
+          "endLine": 24,
+          "endCol": 22
+        },
+        "kind": "judge",
+        "state": [
+          {
+            "name": "summary",
+            "span": {
+              "line": 25,
+              "col": 17,
+              "endLine": 25,
+              "endCol": 24
+            },
+            "value": {
+              "kind": "field",
+              "base": {
+                "kind": "name",
+                "name": "input",
+                "span": {
+                  "line": 25,
+                  "col": 11,
+                  "endLine": 25,
+                  "endCol": 16
+                }
+              },
+              "name": "summary",
+              "span": {
+                "line": 25,
+                "col": 11,
+                "endLine": 25,
+                "endCol": 24
+              }
+            }
+          },
+          {
+            "name": "test_summary",
+            "span": {
+              "line": 25,
+              "col": 32,
+              "endLine": 25,
+              "endCol": 44
+            },
+            "value": {
+              "kind": "field",
+              "base": {
+                "kind": "name",
+                "name": "input",
+                "span": {
+                  "line": 25,
+                  "col": 26,
+                  "endLine": 25,
+                  "endCol": 31
+                }
+              },
+              "name": "test_summary",
+              "span": {
+                "line": 25,
+                "col": 26,
+                "endLine": 25,
+                "endCol": 44
+              }
+            }
+          }
+        ],
+        "questions": [
+          {
+            "name": "breaking_risk",
+            "span": {
+              "line": 26,
+              "col": 3,
+              "endLine": 26,
+              "endCol": 16
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 27,
+                "col": 5,
+                "endLine": 27,
+                "endCol": 8
+              },
+              "value": "Does this change plausibly break an existing caller or stored data?"
+            },
+            "opts": [
+              {
+                "name": "min_confidence",
+                "span": {
+                  "line": 28,
+                  "col": 5,
+                  "endLine": 28,
+                  "endCol": 19
+                },
+                "value": 0.65
+              }
+            ]
+          },
+          {
+            "name": "test_adequacy",
+            "span": {
+              "line": 30,
+              "col": 3,
+              "endLine": 30,
+              "endCol": 16
+            },
+            "kind": "choice",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 31,
+                "col": 5,
+                "endLine": 31,
+                "endCol": 8
+              },
+              "value": "Does the described coverage exercise the changed behavior?"
+            },
+            "opts": [
+              {
+                "name": "min_margin",
+                "span": {
+                  "line": 36,
+                  "col": 5,
+                  "endLine": 36,
+                  "endCol": 15
+                },
+                "value": 0.4
+              }
+            ],
+            "options": [
+              {
+                "name": "adequate",
+                "span": {
+                  "line": 33,
+                  "col": 7,
+                  "endLine": 33,
+                  "endCol": 15
+                },
+                "value": "Tests exercise the changed behavior and likely regression."
+              },
+              {
+                "name": "missing",
+                "span": {
+                  "line": 34,
+                  "col": 7,
+                  "endLine": 34,
+                  "endCol": 14
+                },
+                "value": "The changed behavior has no meaningful coverage."
+              }
+            ]
+          }
+        ],
+        "opts": [],
+        "uncertain": {
+          "kind": "goto",
+          "name": "human_review",
+          "span": {
+            "line": 39,
+            "col": 19,
+            "endLine": 39,
+            "endCol": 31
+          }
+        },
+        "error": {
+          "kind": "goto",
+          "name": "human_review",
+          "span": {
+            "line": 40,
+            "col": 15,
+            "endLine": 40,
+            "endCol": 27
+          }
+        },
+        "routing": {
+          "kind": "route",
+          "arms": [
+            {
+              "span": {
+                "line": 42,
+                "col": 5,
+                "endLine": 42,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "or",
+                "left": {
+                  "kind": "name",
+                  "name": "breaking_risk",
+                  "span": {
+                    "line": 42,
+                    "col": 10,
+                    "endLine": 42,
+                    "endCol": 23
+                  }
+                },
+                "right": {
+                  "kind": "binary",
+                  "op": "==",
+                  "left": {
+                    "kind": "name",
+                    "name": "test_adequacy",
+                    "span": {
+                      "line": 42,
+                      "col": 27,
+                      "endLine": 42,
+                      "endCol": 40
+                    }
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": "missing",
+                    "span": {
+                      "line": 42,
+                      "col": 44,
+                      "endLine": 42,
+                      "endCol": 53
+                    }
+                  },
+                  "span": {
+                    "line": 42,
+                    "col": 27,
+                    "endLine": 42,
+                    "endCol": 53
+                  }
+                },
+                "span": {
+                  "line": 42,
+                  "col": 10,
+                  "endLine": 42,
+                  "endCol": 53
+                }
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "lane",
+                      "span": {
+                        "line": 42,
+                        "col": 66,
+                        "endLine": 42,
+                        "endCol": 70
+                      },
+                      "value": {
+                        "kind": "literal",
+                        "value": "request_changes",
+                        "span": {
+                          "line": 42,
+                          "col": 72,
+                          "endLine": 42,
+                          "endCol": 89
+                        }
+                      }
+                    }
+                  ],
+                  "span": {
+                    "line": 42,
+                    "col": 64,
+                    "endLine": 42,
+                    "endCol": 91
+                  }
+                },
+                "span": {
+                  "line": 42,
+                  "col": 57,
+                  "endLine": 42,
+                  "endCol": 91
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 43,
+                "col": 5,
+                "endLine": 43,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "and",
+                "left": {
+                  "kind": "binary",
+                  "op": "<=",
+                  "left": {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "input",
+                      "span": {
+                        "line": 43,
+                        "col": 10,
+                        "endLine": 43,
+                        "endCol": 15
+                      }
+                    },
+                    "name": "lines_changed",
+                    "span": {
+                      "line": 43,
+                      "col": 10,
+                      "endLine": 43,
+                      "endCol": 29
+                    }
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": 60,
+                    "span": {
+                      "line": 43,
+                      "col": 33,
+                      "endLine": 43,
+                      "endCol": 35
+                    }
+                  },
+                  "span": {
+                    "line": 43,
+                    "col": 10,
+                    "endLine": 43,
+                    "endCol": 35
+                  }
+                },
+                "right": {
+                  "kind": "binary",
+                  "op": ">=",
+                  "left": {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "test_adequacy",
+                      "span": {
+                        "line": 43,
+                        "col": 40,
+                        "endLine": 43,
+                        "endCol": 53
+                      }
+                    },
+                    "name": "confidence",
+                    "span": {
+                      "line": 43,
+                      "col": 40,
+                      "endLine": 43,
+                      "endCol": 64
+                    }
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": 0.7,
+                    "span": {
+                      "line": 43,
+                      "col": 68,
+                      "endLine": 43,
+                      "endCol": 71
+                    }
+                  },
+                  "span": {
+                    "line": 43,
+                    "col": 40,
+                    "endLine": 43,
+                    "endCol": 71
+                  }
+                },
+                "span": {
+                  "line": 43,
+                  "col": 10,
+                  "endLine": 43,
+                  "endCol": 71
+                }
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "lane",
+                      "span": {
+                        "line": 43,
+                        "col": 84,
+                        "endLine": 43,
+                        "endCol": 88
+                      },
+                      "value": {
+                        "kind": "literal",
+                        "value": "auto_approve",
+                        "span": {
+                          "line": 43,
+                          "col": 90,
+                          "endLine": 43,
+                          "endCol": 104
+                        }
+                      }
+                    }
+                  ],
+                  "span": {
+                    "line": 43,
+                    "col": 82,
+                    "endLine": 43,
+                    "endCol": 106
+                  }
+                },
+                "span": {
+                  "line": 43,
+                  "col": 75,
+                  "endLine": 43,
+                  "endCol": 106
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 44,
+                "col": 5,
+                "endLine": 44,
+                "endCol": 9
+              },
+              "target": {
+                "kind": "goto",
+                "name": "human_review",
+                "span": {
+                  "line": 44,
+                  "col": 13,
+                  "endLine": 44,
+                  "endCol": 25
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "human_review",
+        "span": {
+          "line": 48,
+          "col": 6,
+          "endLine": 48,
+          "endCol": 18
+        },
+        "kind": "leaf",
+        "target": {
+          "kind": "return",
+          "expr": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "lane",
+                "span": {
+                  "line": 48,
+                  "col": 30,
+                  "endLine": 48,
+                  "endCol": 34
+                },
+                "value": {
+                  "kind": "literal",
+                  "value": "human_review",
+                  "span": {
+                    "line": 48,
+                    "col": 36,
+                    "endLine": 48,
+                    "endCol": 50
+                  }
+                }
+              }
+            ],
+            "span": {
+              "line": 48,
+              "col": 28,
+              "endLine": 48,
+              "endCol": 52
+            }
+          },
+          "span": {
+            "line": 48,
+            "col": 21,
+            "endLine": 48,
+            "endCol": 52
+          }
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "description": "Unknown string escape",
+  "source": "flow X 1.0.0 {\n    \"\\q\"\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY001",
+        "severity": "error",
+        "message": "Unknown string escape",
+        "span": {
+          "line": 2,
+          "col": 5,
+          "endLine": 2,
+          "endCol": 8
+        }
+      }
+    ],
+    "analysis": null
+  }
+}

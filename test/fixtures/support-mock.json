@@ -1,0 +1,12 @@
+{
+  "judge": {
+    "ticket": {
+      "unauthorized": { "type": "bool", "p": 0.02 },
+      "wants_person": { "type": "bool", "p": 0.03 },
+      "legal_threat": { "type": "bool", "p": 0.01 },
+      "wants_refund": { "type": "bool", "p": 0.98 },
+      "wants_cancel": { "type": "bool", "p": 0.02 },
+      "open_to_offer": { "type": "bool", "p": 0.03 }
+    }
+  }
+}

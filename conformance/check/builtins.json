@@ -1,0 +1,18 @@
+{
+  "description": "Pure built-ins type-check",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { title: string words: string[] }\noutput { value: string }\nstart -> local\nguard local {\n  when len(input.words) > 0 and contains(lower(input.title), \"today\")\n    and ends_with(input.title, \"!\") and any_in(input.words, [\"urgent\" \"task\"])\n    and any_in([{ k: \"x\" }], [{ k: \"x\" }])\n      -> return { value: \"urgent\" }\n  else -> return { value: \"other\" }\n}",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 0,
+      "worstCaseCostUsd": 0,
+      "worstCaseLatencyMs": 1,
+      "estimateModels": [],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

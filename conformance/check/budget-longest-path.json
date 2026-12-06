@@ -1,0 +1,21 @@
+{
+  "description": "Bounds are longest paths, not sums of maxima",
+  "source": "flow Branches 1.0.0 { model: \"typesafe/jev-1.14\" escalate_model: \"openai/gpt-6-luna\" max_state_tokens: 3 max_calls: 1 }\ninput { flag: boolean }\noutput { value: string }\nstart -> fork\nguard fork { when input.flag -> d else -> e }\njudge d { state: [input.flag]\n  q: bool { ask: \"x\" true: \"y\" false: \"z\" default: false }\n  route { else -> return { value: \"judge\" } }\n}\nescalate e { state: [input.flag] ask: \"abc\" returns: output max_output_tokens: 2\n  on error -> return { value: \"escalate failed\" }\n}",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 1,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.000005,
+      "worstCaseLatencyMs": 3001,
+      "estimateModels": [
+        "typesafe/jev-1.14",
+        "openai/gpt-6-luna"
+      ],
+      "nodeCount": 3,
+      "sensitiveFields": []
+    }
+  }
+}

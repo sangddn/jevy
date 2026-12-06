@@ -1,0 +1,43 @@
+{
+  "description": "Metrics are nullable when a default exists",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } default: left }\n  on error -> return { value: \"error\" }\n  route { when result.p > 0.8 and result.margin > 0.5 and result.confidence > 0.6 -> return { value: \"yes\" } else -> return { value: \"no\" } }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY203",
+        "message": "Narrow optional values before ordering them",
+        "span": {
+          "line": 9,
+          "col": 16,
+          "endLine": 9,
+          "endCol": 30
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY203",
+        "message": "Narrow optional values before ordering them",
+        "span": {
+          "line": 9,
+          "col": 35,
+          "endLine": 9,
+          "endCol": 54
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY203",
+        "message": "Narrow optional values before ordering them",
+        "span": {
+          "line": 9,
+          "col": 59,
+          "endLine": 9,
+          "endCol": 82
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

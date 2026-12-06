@@ -1,0 +1,20 @@
+{
+  "description": "Block strings dedent and escapes decode",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"\"\"\n    First \\u{1F680}\n      nested\n\n    Last\n  \"\"\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.000087738,
+      "worstCaseLatencyMs": 272,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

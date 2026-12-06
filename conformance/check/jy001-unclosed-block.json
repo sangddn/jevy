@@ -1,0 +1,21 @@
+{
+  "description": "Unterminated block string",
+  "source": "flow X 1.0.0 {\n    \"\"\"what\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY001",
+        "severity": "error",
+        "message": "Unterminated block string",
+        "span": {
+          "line": 2,
+          "col": 5,
+          "endLine": 3,
+          "endCol": 2
+        }
+      }
+    ],
+    "analysis": null
+  }
+}

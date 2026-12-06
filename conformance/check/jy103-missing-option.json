@@ -1,0 +1,21 @@
+{
+  "description": "Non-exhaustive match",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n  }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY103",
+        "message": "Missing match options: right",
+        "span": {
+          "line": 9,
+          "col": 9,
+          "endLine": 9,
+          "endCol": 15
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

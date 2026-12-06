@@ -1,0 +1,21 @@
+{
+  "description": "Comparison outside a choice domain",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  route { when result == \"typo\" -> return { value: \"yes\" } else -> return { value: \"no\" } }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "Compared value is outside the question's domain",
+        "span": {
+          "line": 9,
+          "col": 16,
+          "endLine": 9,
+          "endCol": 32
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,1248 @@
+{
+  "description": "Runs of examples/pager-router.jevy",
+  "source": "flow PagerRouter 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput { action: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\" }\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> page_oncall\n  on error -> page_oncall\n  route {\n    when security -> page_security\n    when data_loss -> page_oncall\n    when customers_hit and input.deploy_age_min <= 30 -> roll_back\n    when customers_hit and input.tier == 1 -> page_oncall\n    when flapping -> snooze\n    else -> ticket\n  }\n}\n\nleaf page_security { return { action: \"page_security\" } }\nleaf page_oncall { return { action: \"page_oncall\" } }\nleaf roll_back { return { action: \"roll_back\" } }\nleaf snooze { return { action: \"snooze\" } }\nleaf ticket { return { action: \"ticket\" } }\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "public fixture",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 11
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "roll_back"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": false
+                },
+                {
+                  "text": "when data_loss",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.deploy_age_min <= 30",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 3",
+              "next": "roll_back"
+            },
+            {
+              "kind": "return",
+              "nodeId": "roll_back",
+              "output": {
+                "action": "roll_back"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "security outranks everything",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 11
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.91
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "page_security"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": true,
+                  "p": 0.91,
+                  "confidence": 0.8200000000000001,
+                  "margin": 0.8200000000000001,
+                  "entropy": 0.4364698170641028,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "page_security"
+            },
+            {
+              "kind": "return",
+              "nodeId": "page_security",
+              "output": {
+                "action": "page_security"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "possible data loss",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 11
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.88
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "page_oncall"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": true,
+                  "p": 0.88,
+                  "confidence": 0.76,
+                  "margin": 0.76,
+                  "entropy": 0.5293608652873644,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": false
+                },
+                {
+                  "text": "when data_loss",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 2",
+              "next": "page_oncall"
+            },
+            {
+              "kind": "return",
+              "nodeId": "page_oncall",
+              "output": {
+                "action": "page_oncall"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "fresh deploy at the window edge",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 30
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "roll_back"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": false
+                },
+                {
+                  "text": "when data_loss",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.deploy_age_min <= 30",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 3",
+              "next": "roll_back"
+            },
+            {
+              "kind": "return",
+              "nodeId": "roll_back",
+              "output": {
+                "action": "roll_back"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "old deploy on a tier-1 service",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 31
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "page_oncall"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": false
+                },
+                {
+                  "text": "when data_loss",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.deploy_age_min <= 30",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.tier == 1",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 4",
+              "next": "page_oncall"
+            },
+            {
+              "kind": "return",
+              "nodeId": "page_oncall",
+              "output": {
+                "action": "page_oncall"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "old deploy on a tier-2 service",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 2,
+        "deploy_age_min": 240
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "ticket"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": false
+                },
+                {
+                  "text": "when data_loss",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.deploy_age_min <= 30",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.tier == 1",
+                  "taken": false
+                },
+                {
+                  "text": "when flapping",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "else",
+              "next": "ticket"
+            },
+            {
+              "kind": "return",
+              "nodeId": "ticket",
+              "output": {
+                "action": "ticket"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "flapping check",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 240
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.05
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.9
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "snooze"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": false,
+                  "p": 0.05,
+                  "confidence": 0.9,
+                  "margin": 0.9,
+                  "entropy": 0.28639695711595625,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": true,
+                  "p": 0.9,
+                  "confidence": 0.8,
+                  "margin": 0.8,
+                  "entropy": 0.4689955935892811,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when security",
+                  "taken": false
+                },
+                {
+                  "text": "when data_loss",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.deploy_age_min <= 30",
+                  "taken": false
+                },
+                {
+                  "text": "when customers_hit and input.tier == 1",
+                  "taken": false
+                },
+                {
+                  "text": "when flapping",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 5",
+              "next": "snooze"
+            },
+            {
+              "kind": "return",
+              "nodeId": "snooze",
+              "output": {
+                "action": "snooze"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "unsure whether customers are hit",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 11
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "bool",
+              "p": 0.02
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.55
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "page_oncall"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "security": {
+                  "label": false,
+                  "p": 0.02,
+                  "confidence": 0.96,
+                  "margin": 0.96,
+                  "entropy": 0.14144054254182067,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.55,
+                  "confidence": 0.10000000000000009,
+                  "margin": 0.10000000000000009,
+                  "entropy": 0.9927744539878083,
+                  "confident": false,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "page_oncall"
+            },
+            {
+              "kind": "return",
+              "nodeId": "page_oncall",
+              "output": {
+                "action": "page_oncall"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "refusal",
+      "input": {
+        "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+        "tier": 1,
+        "deploy_age_min": 11
+      },
+      "responses": {
+        "read_alert": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-read_alert",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "security": {
+              "type": "refusal"
+            },
+            "data_loss": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "customers_hit": {
+              "type": "bool",
+              "p": 0.97
+            },
+            "flapping": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "action": "page_oncall"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-read_alert",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "read_alert",
+              "model": "mock",
+              "answers": {
+                "data_loss": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "customers_hit": {
+                  "label": true,
+                  "p": 0.97,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315763,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "flapping": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "alert",
+                  "expression": "input.alert"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "page_oncall",
+              "failure": {
+                "code": "refusal",
+                "questions": [
+                  "security"
+                ],
+                "details": {
+                  "security": "refusal"
+                }
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "page_oncall",
+              "output": {
+                "action": "page_oncall"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "PagerRouter",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

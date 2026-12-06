@@ -1,0 +1,32 @@
+{
+  "description": "Thresholds must be within [0, 1]",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } min_confidence: 2 }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY008",
+        "message": "min_confidence must be between 0 and 1",
+        "span": {
+          "line": 7,
+          "col": 80,
+          "endLine": 7,
+          "endCol": 94
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY105",
+        "message": "Threshold on \"result\" cannot affect routing",
+        "span": {
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 9
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

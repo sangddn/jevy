@@ -1,0 +1,8 @@
+{
+  "judge": {
+    "evaluate_change": {
+      "breaking_risk": { "type": "bool", "p": 0.04 },
+      "test_adequacy": { "type": "choice", "probabilities": { "adequate": 0.95, "missing": 0.05 } }
+    }
+  }
+}

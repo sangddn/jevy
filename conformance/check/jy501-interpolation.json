@@ -1,0 +1,32 @@
+{
+  "description": "Prompt strings never interpolate (warning)",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick ${input.x}.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [
+      {
+        "code": "JY501",
+        "message": "Prompt strings are literal and never interpolate",
+        "span": {
+          "line": 7,
+          "col": 20,
+          "endLine": 7,
+          "endCol": 23
+        },
+        "severity": "warning"
+      }
+    ],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.00008748600000000001,
+      "worstCaseLatencyMs": 272,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "description": "Cost cap requires pricing",
+  "source": "flow Test 0.1.0 { model: \"local/custom\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "policy": {
+    "maxCostUsd": 1
+  },
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY403",
+        "message": "Cost budget requires valid decisions pricing for \"local/custom\"",
+        "span": {
+          "line": 1,
+          "col": 19,
+          "endLine": 1,
+          "endCol": 24
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

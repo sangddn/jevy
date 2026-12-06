@@ -1,0 +1,21 @@
+{
+  "description": "Type alias cycle",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype A = B\ntype B = A\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY005",
+        "message": "Type alias cycle through \"A\"",
+        "span": {
+          "line": 3,
+          "col": 10,
+          "endLine": 3,
+          "endCol": 11
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

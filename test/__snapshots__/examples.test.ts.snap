@@ -1,0 +1,88 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`'InboxTriage' runs against its public fixture and renders its flowchart 1`] = `
+"flowchart TD
+  entry(["start"])
+  entry --> n0
+  n0{"inbox_rules"}
+  n0r0(("return"))
+  n0 -->|"when 1"| n0r0
+  n0r1(("return"))
+  n0 -->|"when 2"| n0r1
+  n0 -->|"else"| n1
+  n1(["classify_message"])
+  n1 -->|"on uncertain"| n2
+  n1 -->|"on error"| n2
+  n1r2(("return"))
+  n1 -->|"when 1"| n1r2
+  n1r3(("return"))
+  n1 -->|"when 2"| n1r3
+  n1r4(("return"))
+  n1 -->|"else"| n1r4
+  n2(("review"))
+"
+`;
+
+exports[`'PagerRouter' runs against its public fixture and renders its flowchart 1`] = `
+"flowchart TD
+  entry(["start"])
+  entry --> n0
+  n0(["read_alert"])
+  n0 -->|"on uncertain"| n2
+  n0 -->|"on error"| n2
+  n0 -->|"when 1"| n1
+  n0 -->|"when 2"| n2
+  n0 -->|"when 3"| n3
+  n0 -->|"when 4"| n2
+  n0 -->|"when 5"| n4
+  n0 -->|"else"| n5
+  n1(("page_security"))
+  n2(("page_oncall"))
+  n3(("roll_back"))
+  n4(("snooze"))
+  n5(("ticket"))
+"
+`;
+
+exports[`'PrReviewGate' runs against its public fixture and renders its flowchart 1`] = `
+"flowchart TD
+  entry(["start"])
+  entry --> n0
+  n0{"hard_rules"}
+  n0r0(("return"))
+  n0 -->|"when 1"| n0r0
+  n0 -->|"when 2"| n2
+  n0 -->|"else"| n1
+  n1(["evaluate_change"])
+  n1 -->|"on uncertain"| n2
+  n1 -->|"on error"| n2
+  n1r2(("return"))
+  n1 -->|"when 1"| n1r2
+  n1r3(("return"))
+  n1 -->|"when 2"| n1r3
+  n1 -->|"else"| n2
+  n2(("human_review"))
+"
+`;
+
+exports[`'SupportTriage' runs against its public fixture and renders its flowchart 1`] = `
+"flowchart TD
+  entry(["start"])
+  entry --> n0
+  n0(["ticket"])
+  n0 -->|"on error"| n1
+  n0r1(("return"))
+  n0 -->|"when 1"| n0r1
+  n0 -->|"when 2"| n1
+  n0 -->|"when 3"| n1
+  n0r4(("return"))
+  n0 -->|"when 4"| n0r4
+  n0r5(("return"))
+  n0 -->|"when 5"| n0r5
+  n0r6(("return"))
+  n0 -->|"when 6"| n0r6
+  n0r7(("return"))
+  n0 -->|"else"| n0r7
+  n1(("handoff"))
+"
+`;

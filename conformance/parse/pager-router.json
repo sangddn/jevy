@@ -1,0 +1,837 @@
+{
+  "description": "AST of examples/pager-router.jevy",
+  "source": "flow PagerRouter 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput { action: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\" }\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> page_oncall\n  on error -> page_oncall\n  route {\n    when security -> page_security\n    when data_loss -> page_oncall\n    when customers_hit and input.deploy_age_min <= 30 -> roll_back\n    when customers_hit and input.tier == 1 -> page_oncall\n    when flapping -> snooze\n    else -> ticket\n  }\n}\n\nleaf page_security { return { action: \"page_security\" } }\nleaf page_oncall { return { action: \"page_oncall\" } }\nleaf roll_back { return { action: \"roll_back\" } }\nleaf snooze { return { action: \"snooze\" } }\nleaf ticket { return { action: \"ticket\" } }\n",
+  "expected": {
+    "name": "PagerRouter",
+    "span": {
+      "line": 1,
+      "col": 6,
+      "endLine": 1,
+      "endCol": 17
+    },
+    "version": "0.1.0",
+    "header": [
+      {
+        "name": "max_calls",
+        "span": {
+          "line": 2,
+          "col": 3,
+          "endLine": 2,
+          "endCol": 12
+        },
+        "value": 1
+      }
+    ],
+    "types": [],
+    "input": [
+      {
+        "name": "alert",
+        "span": {
+          "line": 6,
+          "col": 3,
+          "endLine": 6,
+          "endCol": 8
+        },
+        "type": {
+          "kind": "string",
+          "span": {
+            "line": 6,
+            "col": 10,
+            "endLine": 6,
+            "endCol": 16
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "tier",
+        "span": {
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 7
+        },
+        "type": {
+          "kind": "number",
+          "span": {
+            "line": 7,
+            "col": 9,
+            "endLine": 7,
+            "endCol": 15
+          }
+        },
+        "sensitive": false
+      },
+      {
+        "name": "deploy_age_min",
+        "span": {
+          "line": 8,
+          "col": 3,
+          "endLine": 8,
+          "endCol": 17
+        },
+        "type": {
+          "kind": "number",
+          "span": {
+            "line": 8,
+            "col": 19,
+            "endLine": 8,
+            "endCol": 25
+          }
+        },
+        "sensitive": false
+      }
+    ],
+    "output": [
+      {
+        "name": "action",
+        "span": {
+          "line": 11,
+          "col": 10,
+          "endLine": 11,
+          "endCol": 16
+        },
+        "type": {
+          "kind": "union",
+          "members": [
+            {
+              "kind": "literal",
+              "value": "page_security",
+              "span": {
+                "line": 11,
+                "col": 18,
+                "endLine": 11,
+                "endCol": 33
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "page_oncall",
+              "span": {
+                "line": 11,
+                "col": 36,
+                "endLine": 11,
+                "endCol": 49
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "roll_back",
+              "span": {
+                "line": 11,
+                "col": 52,
+                "endLine": 11,
+                "endCol": 63
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "snooze",
+              "span": {
+                "line": 11,
+                "col": 66,
+                "endLine": 11,
+                "endCol": 74
+              }
+            },
+            {
+              "kind": "literal",
+              "value": "ticket",
+              "span": {
+                "line": 11,
+                "col": 77,
+                "endLine": 11,
+                "endCol": 85
+              }
+            }
+          ],
+          "span": {
+            "line": 11,
+            "col": 18,
+            "endLine": 11,
+            "endCol": 85
+          }
+        },
+        "sensitive": false
+      }
+    ],
+    "start": {
+      "name": "read_alert",
+      "span": {
+        "line": 12,
+        "col": 10,
+        "endLine": 12,
+        "endCol": 20
+      }
+    },
+    "nodes": [
+      {
+        "name": "read_alert",
+        "span": {
+          "line": 15,
+          "col": 7,
+          "endLine": 15,
+          "endCol": 17
+        },
+        "kind": "judge",
+        "state": [
+          {
+            "name": "alert",
+            "span": {
+              "line": 16,
+              "col": 17,
+              "endLine": 16,
+              "endCol": 22
+            },
+            "value": {
+              "kind": "field",
+              "base": {
+                "kind": "name",
+                "name": "input",
+                "span": {
+                  "line": 16,
+                  "col": 11,
+                  "endLine": 16,
+                  "endCol": 16
+                }
+              },
+              "name": "alert",
+              "span": {
+                "line": 16,
+                "col": 11,
+                "endLine": 16,
+                "endCol": 22
+              }
+            }
+          }
+        ],
+        "questions": [
+          {
+            "name": "security",
+            "span": {
+              "line": 18,
+              "col": 3,
+              "endLine": 18,
+              "endCol": 11
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 18,
+                "col": 20,
+                "endLine": 18,
+                "endCol": 23
+              },
+              "value": "Does this look like a security incident?"
+            },
+            "opts": []
+          },
+          {
+            "name": "data_loss",
+            "span": {
+              "line": 19,
+              "col": 3,
+              "endLine": 19,
+              "endCol": 12
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 19,
+                "col": 21,
+                "endLine": 19,
+                "endCol": 24
+              },
+              "value": "Could data be lost or corrupted?"
+            },
+            "opts": []
+          },
+          {
+            "name": "customers_hit",
+            "span": {
+              "line": 20,
+              "col": 3,
+              "endLine": 20,
+              "endCol": 16
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 20,
+                "col": 25,
+                "endLine": 20,
+                "endCol": 28
+              },
+              "value": "Are real customers failing right now?"
+            },
+            "opts": []
+          },
+          {
+            "name": "flapping",
+            "span": {
+              "line": 21,
+              "col": 3,
+              "endLine": 21,
+              "endCol": 11
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 21,
+                "col": 20,
+                "endLine": 21,
+                "endCol": 23
+              },
+              "value": "Does this read like a noisy check that flaps on its own?"
+            },
+            "opts": []
+          }
+        ],
+        "opts": [
+          {
+            "name": "min_confidence",
+            "span": {
+              "line": 17,
+              "col": 3,
+              "endLine": 17,
+              "endCol": 17
+            },
+            "value": 0.6
+          }
+        ],
+        "uncertain": {
+          "kind": "goto",
+          "name": "page_oncall",
+          "span": {
+            "line": 24,
+            "col": 19,
+            "endLine": 24,
+            "endCol": 30
+          }
+        },
+        "error": {
+          "kind": "goto",
+          "name": "page_oncall",
+          "span": {
+            "line": 25,
+            "col": 15,
+            "endLine": 25,
+            "endCol": 26
+          }
+        },
+        "routing": {
+          "kind": "route",
+          "arms": [
+            {
+              "span": {
+                "line": 27,
+                "col": 5,
+                "endLine": 27,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "name",
+                "name": "security",
+                "span": {
+                  "line": 27,
+                  "col": 10,
+                  "endLine": 27,
+                  "endCol": 18
+                }
+              },
+              "target": {
+                "kind": "goto",
+                "name": "page_security",
+                "span": {
+                  "line": 27,
+                  "col": 22,
+                  "endLine": 27,
+                  "endCol": 35
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 28,
+                "col": 5,
+                "endLine": 28,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "name",
+                "name": "data_loss",
+                "span": {
+                  "line": 28,
+                  "col": 10,
+                  "endLine": 28,
+                  "endCol": 19
+                }
+              },
+              "target": {
+                "kind": "goto",
+                "name": "page_oncall",
+                "span": {
+                  "line": 28,
+                  "col": 23,
+                  "endLine": 28,
+                  "endCol": 34
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 29,
+                "col": 5,
+                "endLine": 29,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "and",
+                "left": {
+                  "kind": "name",
+                  "name": "customers_hit",
+                  "span": {
+                    "line": 29,
+                    "col": 10,
+                    "endLine": 29,
+                    "endCol": 23
+                  }
+                },
+                "right": {
+                  "kind": "binary",
+                  "op": "<=",
+                  "left": {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "input",
+                      "span": {
+                        "line": 29,
+                        "col": 28,
+                        "endLine": 29,
+                        "endCol": 33
+                      }
+                    },
+                    "name": "deploy_age_min",
+                    "span": {
+                      "line": 29,
+                      "col": 28,
+                      "endLine": 29,
+                      "endCol": 48
+                    }
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": 30,
+                    "span": {
+                      "line": 29,
+                      "col": 52,
+                      "endLine": 29,
+                      "endCol": 54
+                    }
+                  },
+                  "span": {
+                    "line": 29,
+                    "col": 28,
+                    "endLine": 29,
+                    "endCol": 54
+                  }
+                },
+                "span": {
+                  "line": 29,
+                  "col": 10,
+                  "endLine": 29,
+                  "endCol": 54
+                }
+              },
+              "target": {
+                "kind": "goto",
+                "name": "roll_back",
+                "span": {
+                  "line": 29,
+                  "col": 58,
+                  "endLine": 29,
+                  "endCol": 67
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 30,
+                "col": 5,
+                "endLine": 30,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "and",
+                "left": {
+                  "kind": "name",
+                  "name": "customers_hit",
+                  "span": {
+                    "line": 30,
+                    "col": 10,
+                    "endLine": 30,
+                    "endCol": 23
+                  }
+                },
+                "right": {
+                  "kind": "binary",
+                  "op": "==",
+                  "left": {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "input",
+                      "span": {
+                        "line": 30,
+                        "col": 28,
+                        "endLine": 30,
+                        "endCol": 33
+                      }
+                    },
+                    "name": "tier",
+                    "span": {
+                      "line": 30,
+                      "col": 28,
+                      "endLine": 30,
+                      "endCol": 38
+                    }
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": 1,
+                    "span": {
+                      "line": 30,
+                      "col": 42,
+                      "endLine": 30,
+                      "endCol": 43
+                    }
+                  },
+                  "span": {
+                    "line": 30,
+                    "col": 28,
+                    "endLine": 30,
+                    "endCol": 43
+                  }
+                },
+                "span": {
+                  "line": 30,
+                  "col": 10,
+                  "endLine": 30,
+                  "endCol": 43
+                }
+              },
+              "target": {
+                "kind": "goto",
+                "name": "page_oncall",
+                "span": {
+                  "line": 30,
+                  "col": 47,
+                  "endLine": 30,
+                  "endCol": 58
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 31,
+                "col": 5,
+                "endLine": 31,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "name",
+                "name": "flapping",
+                "span": {
+                  "line": 31,
+                  "col": 10,
+                  "endLine": 31,
+                  "endCol": 18
+                }
+              },
+              "target": {
+                "kind": "goto",
+                "name": "snooze",
+                "span": {
+                  "line": 31,
+                  "col": 22,
+                  "endLine": 31,
+                  "endCol": 28
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 32,
+                "col": 5,
+                "endLine": 32,
+                "endCol": 9
+              },
+              "target": {
+                "kind": "goto",
+                "name": "ticket",
+                "span": {
+                  "line": 32,
+                  "col": 13,
+                  "endLine": 32,
+                  "endCol": 19
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "page_security",
+        "span": {
+          "line": 36,
+          "col": 6,
+          "endLine": 36,
+          "endCol": 19
+        },
+        "kind": "leaf",
+        "target": {
+          "kind": "return",
+          "expr": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "action",
+                "span": {
+                  "line": 36,
+                  "col": 31,
+                  "endLine": 36,
+                  "endCol": 37
+                },
+                "value": {
+                  "kind": "literal",
+                  "value": "page_security",
+                  "span": {
+                    "line": 36,
+                    "col": 39,
+                    "endLine": 36,
+                    "endCol": 54
+                  }
+                }
+              }
+            ],
+            "span": {
+              "line": 36,
+              "col": 29,
+              "endLine": 36,
+              "endCol": 56
+            }
+          },
+          "span": {
+            "line": 36,
+            "col": 22,
+            "endLine": 36,
+            "endCol": 56
+          }
+        }
+      },
+      {
+        "name": "page_oncall",
+        "span": {
+          "line": 37,
+          "col": 6,
+          "endLine": 37,
+          "endCol": 17
+        },
+        "kind": "leaf",
+        "target": {
+          "kind": "return",
+          "expr": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "action",
+                "span": {
+                  "line": 37,
+                  "col": 29,
+                  "endLine": 37,
+                  "endCol": 35
+                },
+                "value": {
+                  "kind": "literal",
+                  "value": "page_oncall",
+                  "span": {
+                    "line": 37,
+                    "col": 37,
+                    "endLine": 37,
+                    "endCol": 50
+                  }
+                }
+              }
+            ],
+            "span": {
+              "line": 37,
+              "col": 27,
+              "endLine": 37,
+              "endCol": 52
+            }
+          },
+          "span": {
+            "line": 37,
+            "col": 20,
+            "endLine": 37,
+            "endCol": 52
+          }
+        }
+      },
+      {
+        "name": "roll_back",
+        "span": {
+          "line": 38,
+          "col": 6,
+          "endLine": 38,
+          "endCol": 15
+        },
+        "kind": "leaf",
+        "target": {
+          "kind": "return",
+          "expr": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "action",
+                "span": {
+                  "line": 38,
+                  "col": 27,
+                  "endLine": 38,
+                  "endCol": 33
+                },
+                "value": {
+                  "kind": "literal",
+                  "value": "roll_back",
+                  "span": {
+                    "line": 38,
+                    "col": 35,
+                    "endLine": 38,
+                    "endCol": 46
+                  }
+                }
+              }
+            ],
+            "span": {
+              "line": 38,
+              "col": 25,
+              "endLine": 38,
+              "endCol": 48
+            }
+          },
+          "span": {
+            "line": 38,
+            "col": 18,
+            "endLine": 38,
+            "endCol": 48
+          }
+        }
+      },
+      {
+        "name": "snooze",
+        "span": {
+          "line": 39,
+          "col": 6,
+          "endLine": 39,
+          "endCol": 12
+        },
+        "kind": "leaf",
+        "target": {
+          "kind": "return",
+          "expr": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "action",
+                "span": {
+                  "line": 39,
+                  "col": 24,
+                  "endLine": 39,
+                  "endCol": 30
+                },
+                "value": {
+                  "kind": "literal",
+                  "value": "snooze",
+                  "span": {
+                    "line": 39,
+                    "col": 32,
+                    "endLine": 39,
+                    "endCol": 40
+                  }
+                }
+              }
+            ],
+            "span": {
+              "line": 39,
+              "col": 22,
+              "endLine": 39,
+              "endCol": 42
+            }
+          },
+          "span": {
+            "line": 39,
+            "col": 15,
+            "endLine": 39,
+            "endCol": 42
+          }
+        }
+      },
+      {
+        "name": "ticket",
+        "span": {
+          "line": 40,
+          "col": 6,
+          "endLine": 40,
+          "endCol": 12
+        },
+        "kind": "leaf",
+        "target": {
+          "kind": "return",
+          "expr": {
+            "kind": "record",
+            "fields": [
+              {
+                "name": "action",
+                "span": {
+                  "line": 40,
+                  "col": 24,
+                  "endLine": 40,
+                  "endCol": 30
+                },
+                "value": {
+                  "kind": "literal",
+                  "value": "ticket",
+                  "span": {
+                    "line": 40,
+                    "col": 32,
+                    "endLine": 40,
+                    "endCol": 40
+                  }
+                }
+              }
+            ],
+            "span": {
+              "line": 40,
+              "col": 22,
+              "endLine": 40,
+              "endCol": 42
+            }
+          },
+          "span": {
+            "line": 40,
+            "col": 15,
+            "endLine": 40,
+            "endCol": 42
+          }
+        }
+      }
+    ]
+  }
+}

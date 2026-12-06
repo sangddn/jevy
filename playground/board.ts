@@ -1,0 +1,1116 @@
+// The interactive diagram: live, direct-manipulation cards synchronized with the code pane.
+// Every value is a control; hovering or clicking any rule, question, or input highlights its lines in code.
+import type { MockAnswer } from "../src/adapters/mock.js";
+import type { Expr, Target } from "../src/ast.js";
+import type { CompiledFlow, CompiledNode, CompiledQuestion } from "../src/check.js";
+import type { Span } from "../src/diagnostics.js";
+import { inputReads, visitExpr } from "../src/expr.js";
+import { normalize, passesThresholds } from "../src/normalize.js";
+import type { ExecutionTrace, TraceStep } from "../src/runtime.js";
+import { describeExpr } from "../src/trace.js";
+import { members, type ResolvedField, type Type } from "../src/types.js";
+
+type Decision = Extract<CompiledNode, { kind: "guard" | "judge" | "escalate" }>;
+type Step = Extract<TraceStep, { kind: "guard" | "judge" | "escalate" }>;
+type Probs = Record<string, number>;
+
+interface Dest { label: string; exit: boolean }
+interface Branch { edge: string; test?: Expr; kind: "when" | "else" | "match" | "then" | "special"; exprCode: string; dest: Dest; span?: Span; refs: Set<string> }
+interface Group { node: Decision; rows: Branch[]; specials: Branch[] }
+
+export interface Host {
+  readonly flow: CompiledFlow;
+  readonly input: Record<string, unknown>;
+  readonly trace?: ExecutionTrace;
+  answer(node: string, q: CompiledQuestion): MockAnswer;
+  setInput(name: string, value: unknown): void;
+  setAnswer(node: string, question: string, answer: MockAnswer): void;
+  dice(): void;
+  highlightLines(span?: { line: number; endLine?: number }): void;
+  jumpToLine(line: number, col?: number): void;
+  fieldSpan(name: string): { line: number; endLine?: number } | undefined;
+  showTip(anchor: HTMLElement, content: HTMLElement | string): void;
+  hideTip(): void;
+}
+
+// ── Small DOM helpers ───────────────────────────────────────────────────────
+
+const SVGNS = "http://www.w3.org/2000/svg";
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...kids);
+  return node;
+}
+const icon = (paths: string, size = 16, cls = "") => {
+  const s = document.createElementNS(SVGNS, "svg");
+  s.setAttribute("viewBox", "0 0 16 16");
+  s.setAttribute("width", String(size));
+  s.setAttribute("height", String(size));
+  s.setAttribute("aria-hidden", "true");
+  if (cls) s.setAttribute("class", cls);
+  s.innerHTML = paths;
+  return s;
+};
+export const DICE = `<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/>` +
+  `<circle cx="5.6" cy="5.6" r="1.05" fill="currentColor"/><circle cx="10.4" cy="5.6" r="1.05" fill="currentColor"/>` +
+  `<circle cx="8" cy="8" r="1.05" fill="currentColor"/><circle cx="5.6" cy="10.4" r="1.05" fill="currentColor"/>` +
+  `<circle cx="10.4" cy="10.4" r="1.05" fill="currentColor"/>`;
+const CHECK_SVG = `<path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function tipContent(title: string, body: string, meta?: string): HTMLElement {
+  const box = el("div", "ftip-box");
+  if (title) box.append(el("div", "ftip-title", title));
+  if (body) box.append(el("div", "ftip-body", body));
+  if (meta) box.append(el("div", "ftip-meta", meta));
+  return box;
+}
+
+// ── Flow shape ──────────────────────────────────────────────────────────────
+
+function exitLabel(expr: Expr): string {
+  if (expr.kind === "record" && expr.fields.length && expr.fields.every(f => f.value.kind === "literal"))
+    return expr.fields.map(f => String((f.value as Extract<Expr, { kind: "literal" }>).value)).join(" · ");
+  return describeExpr(expr);
+}
+
+function exprRefs(expr?: Expr): Set<string> {
+  const out = new Set<string>();
+  if (!expr) return out;
+  visitExpr(expr, e => {
+    if (e.kind === "name" && e.name !== "input") out.add(e.name);
+    if (e.kind === "field" && e.base.kind === "name" && e.base.name === "input") out.add(`input.${e.name}`);
+  });
+  return out;
+}
+
+function shape(flow: CompiledFlow) {
+  const resolve = (target: Target, seen = new Set<string>()): Dest => {
+    if (target.kind === "return") return { label: exitLabel(target.expr), exit: true };
+    const node = flow.nodes[target.name];
+    if (node?.kind === "leaf" && !seen.has(target.name)) return resolve(node.target, new Set([...seen, target.name]));
+    return { label: target.name, exit: false };
+  };
+  const arms = (list: readonly { test?: Expr; target: Target; span?: Span }[]): Branch[] => list.map((arm, i) => ({
+    edge: arm.test ? `when ${i + 1}` : "else",
+    test: arm.test,
+    kind: arm.test ? "when" : "else",
+    exprCode: arm.test ? describeExpr(arm.test) : "",
+    dest: resolve(arm.target),
+    span: arm.span,
+    refs: exprRefs(arm.test),
+  }));
+  const groups: Group[] = [];
+  const queue = [flow.start];
+  const seen = new Set<string>();
+  const visit = (name: string) => {
+    if (seen.has(name)) return;
+    seen.add(name);
+    const node = flow.nodes[name];
+    if (!node) return;
+    if (node.kind === "leaf") { if (node.target.kind === "goto") queue.push(node.target.name); return; }
+    let rows: Branch[] = [], specials: Branch[] = [];
+    if (node.kind === "guard") rows = arms(node.arms);
+    else if (node.kind === "escalate") {
+      rows = [{ edge: "then", kind: "then", exprCode: "", dest: resolve(node.then), span: node.then.span, refs: new Set() }];
+      specials = [{ edge: "on error", kind: "special", exprCode: "on error", dest: resolve(node.error), span: node.error.span, refs: new Set() }];
+    } else {
+      const routing = node.routing;
+      rows = routing.kind === "match"
+        ? routing.branches.map(b => ({
+          edge: b.name, kind: "match" as const, exprCode: b.name, dest: resolve(b.value), span: b.span,
+          refs: new Set([routing.question.name]),
+        }))
+        : arms(routing.arms);
+      if (node.uncertain) specials.push({ edge: "on uncertain", kind: "special", exprCode: "on uncertain", dest: resolve(node.uncertain), span: node.uncertain.span, refs: new Set() });
+      if (node.error) specials.push({ edge: "on error", kind: "special", exprCode: "on error", dest: resolve(node.error), span: node.error.span, refs: new Set() });
+    }
+    groups.push({ node, rows, specials });
+    for (const b of [...rows, ...specials]) if (!b.dest.exit) queue.push(b.dest.label);
+  };
+  while (queue.length) visit(queue.shift()!);
+  for (const name of Object.keys(flow.nodes)) visit(name);
+
+  const fields: ResolvedField[] = flow.input.kind === "record" ? flow.input.fields : [];
+  const top = (path: string) => path.split(".")[1] ?? "";
+  const sent = new Set<string>();
+  for (const g of groups) if (g.node.kind !== "guard")
+    for (const { value } of g.node.state) inputReads(value, path => { sent.add(top(path)); });
+  const order: string[] = [];
+  const readsLocal = new Set<Group>();
+  for (const g of groups) for (const r of g.rows) if (r.test) inputReads(r.test, path => {
+    const name = top(path);
+    if (!name || sent.has(name)) return;
+    if (g.node.kind !== "guard") readsLocal.add(g);
+    if (!order.includes(name)) order.push(name);
+  });
+  const byName = new Map(fields.map(f => [f.name, f]));
+  const facts = [...order, ...fields.map(f => f.name).filter(n => !order.includes(n))]
+    .filter(n => !sent.has(n) && byName.has(n)).map(n => byName.get(n)!);
+  const prose = fields.filter(f => sent.has(f.name));
+  return { groups, facts, prose, readsLocal };
+}
+
+// ── Rule code ───────────────────────────────────────────────────────────────
+
+const TOKEN = /"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|<=|>=|==|!=|\?\?|\s+|\S/g;
+const KEYWORDS = new Set(["when", "and", "or", "not", "else", "in", "then", "on", "uncertain", "error"]);
+
+function ruleHtml(code: string): string {
+  type Tok = { t: string; kind: string };
+  const toks: Tok[] = (code.match(TOKEN) ?? []).map(t => {
+    if (/^\s+$/.test(t)) return { t: " ", kind: "sp" };
+    if (t.startsWith('"') || /^\d/.test(t) || t === "true" || t === "false" || t === "null") return { t, kind: "lit" };
+    if (KEYWORDS.has(t)) return { t, kind: "kw" };
+    if (/^[A-Za-z_]/.test(t)) return { t: t.replace(/^input\./, ""), kind: "id" };
+    if (/^[<=>!?]+$/.test(t)) return { t, kind: "op" };
+    return { t, kind: "pu" };
+  });
+  return toks.map((tok, i) => {
+    if (tok.kind === "sp") {
+      // Keep comparisons ("urgency >= 1") and "not x" together so long expressions wrap
+      // between clauses, never mid-token.
+      const prev = toks[i - 1], next = toks[i + 1];
+      const glue = prev?.kind === "op" || next?.kind === "op" || prev?.t === "not";
+      return glue ? "\u00a0" : " ";
+    }
+    return `<span class="${tok.kind}">${esc(tok.t)}</span>`;
+  }).join("");
+}
+
+function typeName(type: Type | undefined): string {
+  if (!type) return "";
+  const parts = members(type);
+  const nullable = parts.some(p => p.kind === "null");
+  const rest = parts.filter(p => p.kind !== "null");
+  const one = (t: Type): string => t.kind === "literal" ? JSON.stringify(t.value)
+    : t.kind === "array" ? `${typeName(t.item)}[]` : t.kind === "record" ? "record" : t.kind;
+  const body = rest.length > 2 && rest.every(p => p.kind === "literal") ? "choice" : rest.map(one).join(" | ");
+  return body + (nullable ? "?" : "");
+}
+
+// ── Probability helpers ─────────────────────────────────────────────────────
+
+export const optionKeys = (q: CompiledQuestion) => q.spec.type === "choice" ? Object.keys(q.spec.criteria)
+  : q.spec.type === "score" ? q.spec.criteria.map((_, i) => String(i)) : [];
+export const winnerOf = (probs: Probs) => Object.entries(probs).reduce((a, b) => b[1] > a[1] ? b : a)[0];
+
+export function withShare(probs: Probs, key: string, p: number): Probs {
+  const others = Object.keys(probs).filter(k => k !== key);
+  const rest = others.reduce((sum, k) => sum + probs[k], 0);
+  return Object.fromEntries(Object.keys(probs).map(k => [k, k === key ? p
+    : rest > 1e-9 ? probs[k] * (1 - p) / rest : (1 - p) / others.length]));
+}
+
+function passPoint(q: CompiledQuestion, probs: Probs, key: string): number | undefined {
+  if (q.minConfidence === undefined && q.minMargin === undefined) return undefined;
+  for (let i = 0; i <= 200; i++) {
+    const p = i / 200;
+    const next = withShare(probs, key, p);
+    const seen = normalize({ type: q.spec.type, probabilities: next }, q.spec);
+    if ("answer" in seen && String(seen.answer.label) === key
+      && passesThresholds(seen.answer, q.minConfidence, q.minMargin)) return i === 0 ? undefined : p;
+  }
+  return undefined;
+}
+
+// ── Slider: crisp draggable probability bar ─────────────────────────────────
+
+function slider(label: string, onValue: (p: number) => void, compact = false) {
+  const fill = el("i", "fill"), thumb = el("i", "thumb"), band = el("i", "band");
+  const ticks = el("span", "ticks");
+  const rail = el("span", "rail", band, fill, ticks, thumb);
+  const track = el("div", compact ? "track compact" : "track", rail);
+  track.tabIndex = 0;
+  track.setAttribute("role", "slider");
+  track.setAttribute("aria-label", label);
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "1");
+  let value = 0;
+  const from = (x: number) => {
+    const r = rail.getBoundingClientRect();
+    return round2(clamp((x - r.left) / Math.max(1, r.width), 0, 1));
+  };
+  track.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    track.focus({ preventScroll: true });
+    track.setPointerCapture(e.pointerId);
+    track.classList.add("drag");
+    onValue(from(e.clientX));
+  });
+  track.addEventListener("pointermove", e => { if (track.hasPointerCapture(e.pointerId)) onValue(from(e.clientX)); });
+  const end = (e: PointerEvent) => {
+    if (track.hasPointerCapture(e.pointerId)) track.releasePointerCapture(e.pointerId);
+    track.classList.remove("drag");
+  };
+  track.addEventListener("pointerup", end);
+  track.addEventListener("pointercancel", end);
+  track.addEventListener("keydown", e => {
+    const step = e.shiftKey ? 0.1 : 0.01;
+    const next = e.key === "ArrowRight" || e.key === "ArrowUp" ? value + step
+      : e.key === "ArrowLeft" || e.key === "ArrowDown" ? value - step
+        : e.key === "Home" ? 0 : e.key === "End" ? 1 : undefined;
+    if (next === undefined) return;
+    e.preventDefault();
+    onValue(round2(clamp(next, 0, 1)));
+  });
+  return {
+    el: track,
+    set(p: number, marks: number[]) {
+      value = p;
+      fill.style.width = `${Math.max(p > 0 ? 1.5 : 0, p * 100)}%`;
+      thumb.style.left = `${p * 100}%`;
+      track.setAttribute("aria-valuenow", p.toFixed(2));
+      const key = marks.map(m => m.toFixed(3)).join();
+      if (ticks.dataset.key !== key) {
+        ticks.dataset.key = key;
+        ticks.replaceChildren(...marks.map(m => { const t = el("i"); t.style.left = `${m * 100}%`; return t; }));
+      }
+      const [a, b] = marks.length === 2 ? marks : marks.length === 1 ? [0, marks[0]] : [0, 0];
+      band.style.left = `${a * 100}%`;
+      band.style.width = `${(b - a) * 100}%`;
+      ticks.classList.toggle("under", marks.some(m => p >= m));
+    },
+  };
+}
+
+// ── Local controls: clean, standard inline inputs ───────────────────────────
+
+let measurer: HTMLSpanElement | undefined;
+function fitWidth(input: HTMLInputElement, text: string) {
+  if (!input.isConnected) { input.style.width = `${text.length * 8.4 + 14}px`; return; }
+  if (!measurer) {
+    measurer = document.createElement("span");
+    measurer.setAttribute("aria-hidden", "true");
+    measurer.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:pre;";
+    document.body.append(measurer);
+  }
+  const style = getComputedStyle(input);
+  measurer.style.font = style.font;
+  measurer.style.letterSpacing = style.letterSpacing;
+  measurer.textContent = text;
+  input.style.width = `${Math.ceil(measurer.getBoundingClientRect().width + 14)}px`;
+}
+
+interface Control { el: HTMLElement; wide?: boolean; update(value: unknown): void }
+
+function control(name: string, type: Type, set: (value: unknown) => void): Control {
+  const parts = members(type);
+  const nullable = parts.some(p => p.kind === "null");
+  const rest = parts.filter(p => p.kind !== "null");
+  const only = rest.length === 1 ? rest[0] : undefined;
+  const focused = (node: Element) => document.activeElement === node;
+
+  if (rest.length && rest.every(p => p.kind === "literal")) {
+    const select = el("select", "lsel");
+    select.setAttribute("aria-label", name);
+    if (nullable) select.add(new Option("null", ""));
+    for (const p of rest) {
+      const v = (p as { value: unknown }).value;
+      select.add(new Option(String(v), JSON.stringify(v)));
+    }
+    select.addEventListener("change", () => set(select.value === "" ? null : JSON.parse(select.value)));
+    const wrap = el("span", "lsel-wrap", select, icon(`<path d="M5 6.5 8 9.5 11 6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`, 12));
+    return { el: wrap, update(v) { select.value = v === null || v === undefined ? "" : JSON.stringify(v); } };
+  }
+  if (only?.kind === "boolean") {
+    const button = el("button", "tog", el("i"), el("span"));
+    button.type = "button";
+    button.setAttribute("role", "switch");
+    button.setAttribute("aria-label", name);
+    let on = false;
+    button.addEventListener("click", () => set(!on));
+    return { el: button, update(v) {
+      on = v === true;
+      button.setAttribute("aria-checked", String(on));
+      button.lastElementChild!.textContent = String(on);
+    } };
+  }
+  if (only?.kind === "number") {
+    const input = el("input", "lnum");
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", name);
+    if (nullable) input.placeholder = "null";
+    const size = () => fitWidth(input, input.value || (nullable ? "null" : "0"));
+    const commit = () => {
+      const raw = input.value.trim();
+      if (raw === "") { input.classList.toggle("bad", !nullable); if (nullable) set(null); size(); return; }
+      const n = Number(raw);
+      input.classList.toggle("bad", !Number.isFinite(n));
+      if (Number.isFinite(n)) set(n);
+      size();
+    };
+    input.addEventListener("input", commit);
+    input.addEventListener("keydown", e => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      const current = Number(input.value) || 0;
+      const step = (e.shiftKey ? 10 : 1) * (e.key === "ArrowUp" ? 1 : -1);
+      input.value = String(round2(current + step));
+      commit();
+    });
+    input.addEventListener("blur", () => { if (input.classList.contains("bad")) { input.classList.remove("bad"); input.dispatchEvent(new Event("jv-sync")); } });
+    let last: unknown;
+    input.addEventListener("jv-sync", () => { input.value = typeof last === "number" ? String(last) : ""; size(); });
+    return { el: input, update(v) {
+      last = v;
+      if (focused(input)) return;
+      input.value = typeof v === "number" ? String(v) : "";
+      size();
+    } };
+  }
+  if (only?.kind === "string") {
+    const input = el("input", "ltxt");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", name);
+    input.placeholder = "—";
+    input.addEventListener("input", () => set(input.value));
+    return { el: input, wide: true, update(v) {
+      if (focused(input)) return;
+      input.value = typeof v === "string" ? v : "";
+    } };
+  }
+  if (only?.kind === "array" && members(only.item).every(p => p.kind === "string")) {
+    let items: string[] = [];
+    const add = el("input", "chip-add");
+    add.placeholder = "+ add";
+    add.autocomplete = "off";
+    add.spellcheck = false;
+    add.setAttribute("aria-label", `Add to ${name}`);
+    const box = el("span", "chips");
+    const commit = () => {
+      const fresh = add.value.split(",").map(s => s.trim()).filter(Boolean);
+      add.value = "";
+      if (fresh.length) set([...items, ...fresh]);
+    };
+    add.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === ",") { e.preventDefault(); commit(); }
+      else if (e.key === "Backspace" && !add.value && items.length) set(items.slice(0, -1));
+    });
+    add.addEventListener("blur", commit);
+    const draw = () => box.replaceChildren(...items.map((item, i) => {
+      const x = el("button", "chip-x", icon(`<path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`, 10));
+      x.type = "button";
+      x.setAttribute("aria-label", `Remove ${item}`);
+      x.addEventListener("click", () => set(items.filter((_, j) => j !== i)));
+      return el("span", "chip", el("span", "", item), x);
+    }), add);
+    return { el: box, wide: true, update(v) {
+      const next = Array.isArray(v) ? v.map(String) : [];
+      if (JSON.stringify(next) === JSON.stringify(items) && box.childElementCount) return;
+      const refocus = focused(add);
+      items = next;
+      draw();
+      if (refocus) add.focus();
+    } };
+  }
+  const input = el("input", "ltxt mono");
+  input.spellcheck = false;
+  input.setAttribute("aria-label", name);
+  input.addEventListener("input", () => {
+    try { set(JSON.parse(input.value)); input.classList.remove("bad"); } catch { input.classList.add("bad"); }
+  });
+  return { el: input, wide: true, update(v) { if (!focused(input)) input.value = JSON.stringify(v ?? null); } };
+}
+
+// ── The board ───────────────────────────────────────────────────────────────
+
+export type Layout = "wide" | "mid" | "tall";
+interface Ctx { steps: Map<string, Step>; traced: boolean; last?: string; fired: Map<Group, { row: number; special: number }> }
+type Updater = (ctx: Ctx) => void;
+interface Stage { key: "input" | "guard" | "model" | "rules"; label: string; cards: HTMLElement[]; groups: Group[] }
+
+function firedOf(g: Group, step: Step | undefined): { row: number; special: number } {
+  const none = { row: -1, special: -1 };
+  if (!step) return none;
+  if (step.kind === "guard") return { row: step.matchedArm === "else" ? g.rows.findIndex(r => !r.test) : step.matchedArm, special: -1 };
+  const branch = step.matchedBranch;
+  const special = g.specials.findIndex(s => s.edge === branch);
+  if (special >= 0) return { row: -1, special };
+  return { row: g.rows.findIndex(r => r.edge === branch), special: -1 };
+}
+
+export function createBoard(root: HTMLElement) {
+  let host: Host;
+  let ups: Updater[] = [];
+  let ctx: Ctx = { steps: new Map(), traced: false, fired: new Map() };
+  let layout: Layout = "wide";
+  let stageCount = 3;
+  let dense = false;
+  const links = document.createElementNS(SVGNS, "svg");
+  links.setAttribute("class", "links");
+  links.setAttribute("aria-hidden", "true");
+  let refs: {
+    prose?: HTMLElement; local?: HTMLElement;
+    cards: Map<Decision, HTMLElement>; rules: Map<Decision, HTMLElement>;
+    rows: Map<Decision, HTMLElement[]>; specials: Map<Decision, HTMLElement[]>;
+    qEls: Map<string, HTMLElement>;
+    ruleRefs: { el: HTMLElement; refs: Set<string> }[];
+    groups: Group[]; readsLocal: Set<Group>;
+  } = { cards: new Map(), rules: new Map(), rows: new Map(), specials: new Map(), qEls: new Map(), ruleRefs: [], groups: [], readsLocal: new Set() };
+  const lastFired = new Map<string, string>();
+
+  function setCrossHighlight(names?: Set<string>) {
+    refs.qEls.forEach((node, key) => node.classList.toggle("ref-hot", Boolean(names && names.has(key))));
+    refs.ruleRefs.forEach(({ el: rowEl, refs: rset }) => {
+      let match = false;
+      if (names) for (const n of names) if (rset.has(n)) { match = true; break; }
+      rowEl.classList.toggle("ref-hot", match);
+    });
+  }
+
+  function wireCodeLink(elNode: HTMLElement, span?: { line: number; endLine?: number }, crossNames?: Set<string>) {
+    elNode.addEventListener("mouseenter", () => {
+      if (span) host.highlightLines(span);
+      if (crossNames?.size) setCrossHighlight(crossNames);
+    });
+    elNode.addEventListener("mouseleave", () => {
+      host.highlightLines(undefined);
+      if (crossNames?.size) setCrossHighlight(undefined);
+    });
+    if (span) {
+      elNode.addEventListener("click", e => {
+        const target = e.target as HTMLElement;
+        if (target.closest("input, textarea, select, button, .track")) return;
+        host.jumpToLine(span.line, 1);
+      });
+    }
+  }
+
+  function wireTip(anchor: HTMLElement, getContent: () => HTMLElement | string | undefined) {
+    anchor.addEventListener("mouseenter", () => {
+      const c = getContent();
+      if (c) host.showTip(anchor, c);
+    });
+    anchor.addEventListener("mouseleave", () => host.hideTip());
+    anchor.addEventListener("focus", () => {
+      const c = getContent();
+      if (c) host.showTip(anchor, c);
+    });
+    anchor.addEventListener("blur", () => host.hideTip());
+  }
+
+  function header(tag: string, meta?: string | HTMLElement, ...extra: Node[]) {
+    const kids: (Node | string)[] = [el("span", "tag", tag)];
+    if (meta !== undefined && meta !== "") {
+      kids.push(typeof meta === "string" ? el("span", "meta", meta) : meta);
+    }
+    kids.push(...extra);
+    return el("header", "ch", ...kids);
+  }
+
+  // 01 INPUT: what the model reads, editable directly without quotes or noisy prefixes.
+  function proseCard(fields: ResolvedField[]): HTMLElement {
+    const card = el("article", "card prose");
+    const dice = el("button", "dice", icon(DICE, 15));
+    dice.type = "button";
+    dice.setAttribute("aria-label", "Try another realistic case");
+    wireTip(dice, () => tipContent("Randomize case", "Walks through realistic test inputs across every branch."));
+    dice.addEventListener("click", () => {
+      dice.classList.remove("roll");
+      void dice.offsetWidth;
+      dice.classList.add("roll");
+      host.dice();
+    });
+    const sections: HTMLElement[] = [];
+    fields.forEach((f, i) => {
+      const parts = members(f.type).filter(p => p.kind !== "null");
+      const isText = parts.length === 1 && parts[0].kind === "string";
+      const metaLabel = isText ? "" : typeName(f.type);
+      let body: HTMLElement;
+      if (isText) {
+        const back = el("div", "q-back");
+        back.setAttribute("aria-hidden", "true");
+        const area = el("textarea", "q-edit");
+        area.rows = 1;
+        area.spellcheck = true;
+        area.placeholder = "What the model reads…";
+        area.setAttribute("aria-label", f.name);
+        const mirror = () => { back.textContent = area.value + (area.value.endsWith("\n") ? "\u200b" : "") || " "; };
+        area.addEventListener("input", () => { mirror(); host.setInput(f.name, area.value); });
+        body = el("div", "quote", back, area);
+        ups.push(() => {
+          const v = host.input[f.name];
+          const text = typeof v === "string" ? v : "";
+          if (document.activeElement !== area && area.value !== text) { area.value = text; mirror(); }
+          if (!back.childNodes.length) mirror();
+        });
+      } else {
+        const c = control(f.name, f.type, v => host.setInput(f.name, v));
+        body = el("div", "q-inline", c.el);
+        ups.push(() => c.update(host.input[f.name]));
+      }
+      const span = host.fieldSpan(f.name);
+      const head = i === 0
+        ? header(f.name, metaLabel, dice)
+        : el("div", "sub", el("span", "tag", f.name), ...(metaLabel ? [el("span", "meta", metaLabel)] : []));
+      if (span) {
+        head.classList.add("linkable");
+        wireCodeLink(head, span, new Set([`input.${f.name}`]));
+      }
+      sections.push(head, el("div", "q-body", body));
+    });
+    if (!fields.length) sections.push(header("input", "", dice), el("div", "q-body empty", "Nothing reaches the model."));
+    card.append(...sections);
+    ups.push(() => {
+      const chars = fields.reduce((a, f) => a + String(host.input[f.name] ?? "").length, 0);
+      card.dataset.size = chars <= 110 ? "xl" : chars <= 240 ? "l" : "m";
+    });
+    return card;
+  }
+
+  // LOCAL: facts that bypass the model, clean uniform rows.
+  function localCard(fields: ResolvedField[]): HTMLElement {
+    const card = el("article", "card local");
+    const head = el("header", "lh", el("span", "badge", "LOCAL"));
+    const rows = fields.map(f => {
+      const c = control(f.name, f.type, v => host.setInput(f.name, v));
+      ups.push(() => c.update(host.input[f.name]));
+      const key = el("span", "k", f.name);
+      const span = host.fieldSpan(f.name);
+      const row = el("div", "fact" + (c.wide ? " wide" : ""), key, el("span", "v", c.el));
+      if (span) {
+        row.classList.add("linkable");
+        wireCodeLink(row, span, new Set([`input.${f.name}`]));
+      }
+      return row;
+    });
+    card.append(head, el("div", "facts", ...rows));
+    return card;
+  }
+
+  // 02 MODEL: clean stacked Decision Loop bars with inline question types and thresholds.
+  function modelCard(g: Group): HTMLElement {
+    const card = el("article", "card model");
+    const meta = el("span", "meta");
+    if (g.node.kind === "escalate") {
+      const node = g.node;
+      card.append(header(`escalate ${node.name}`, meta), el("p", "ask", node.ask.value));
+      ups.push(c => {
+        const step = c.steps.get(node.name);
+        const text = !c.traced ? "" : step && step.kind === "escalate" ? (step.errorCode ? `error · ${step.errorCode}` : "") : "skipped";
+        meta.textContent = text;
+        meta.hidden = !text;
+        card.classList.toggle("dim", c.traced && !step);
+      });
+      return card;
+    }
+    const node = g.node as Extract<Decision, { kind: "judge" }>;
+    const list = el("div", "qs");
+    for (const q of node.questions) list.append(question(node.name, q, g));
+    card.append(header(`judge ${node.name}`, meta), list);
+    ups.push(c => {
+      const step = c.steps.get(node.name);
+      const err = step?.kind === "judge" ? step.failure?.code : undefined;
+      const text = err ? `error · ${err}` : !c.traced ? ""
+        : !step || (step.kind !== "guard" && !step.attempted) ? "skipped"
+          : step.kind !== "guard" && step.replayed ? "replayed" : "";
+      meta.textContent = text;
+      meta.hidden = !text;
+      meta.classList.toggle("err", Boolean(err));
+      card.classList.toggle("dim", c.traced && !step);
+    });
+    return card;
+  }
+
+  function gateNote(q: CompiledQuestion): HTMLElement | undefined {
+    const parts: string[] = [];
+    const desc: string[] = [];
+    if (q.minConfidence !== undefined) {
+      parts.push(`conf ≥ ${q.minConfidence}`);
+      desc.push(`The top answer needs probability ${q.minConfidence} or higher.`);
+    }
+    if (q.minMargin !== undefined) {
+      parts.push(`margin ≥ ${q.minMargin}`);
+      desc.push(`The top answer must lead the runner-up by ${q.minMargin} or more.`);
+    }
+    if (!parts.length) return undefined;
+    const note = el("span", "q-gate", parts.join(" · "));
+    wireTip(note, () => tipContent("Confidence gate", desc.join(" "), "Below it, the judge routes to on uncertain."));
+    return note;
+  }
+
+  function question(nodeName: string, q: CompiledQuestion, g: Group): HTMLElement {
+    const levels = q.spec.type === "score" ? q.spec.criteria.length : 0;
+    const typeLabel = q.spec.type === "bool" ? "bool" : q.spec.type === "score" ? `score 0–${levels - 1}`
+      : `choice of ${Object.keys(q.spec.criteria).length}`;
+    const nameEl = el("span", "q-name", q.name);
+    const value = el("output", "q-val");
+    const kindEl = el("span", "q-kind", typeLabel);
+    const gate = gateNote(q);
+    const meta = el("div", "q-meta", kindEl, ...(gate ? [el("span", "q-dot", "·"), gate] : []));
+    const row = el("div", "q");
+    row.classList.add("linkable");
+    refs.qEls.set(q.name, row);
+    wireCodeLink(row, q.span, new Set([q.name]));
+
+    const typeExplain = q.spec.type === "bool"
+      ? "Yes or no, returned as the probability of yes."
+      : q.spec.type === "score"
+        ? `One of ${levels} ordered levels. Rules can read ${q.name} (the level) or ${q.name}.expected (the weighted average).`
+        : `Exactly one of ${Object.keys(q.spec.criteria).length} options.`;
+    wireTip(nameEl, () => tipContent(q.name, q.spec.instructions, typeExplain));
+    wireTip(kindEl, () => tipContent(typeLabel, typeExplain));
+    const top = el("div", "q-top", nameEl, value);
+
+    const hotOf = (c: Ctx) => {
+      const f = c.fired.get(g);
+      const test = f && f.row >= 0 ? g.rows[f.row]?.test : undefined;
+      let hot = false;
+      if (test) visitExpr(test, e => { if (e.kind === "name" && e.name === q.name) hot = true; });
+      if (g.node.kind === "judge" && g.node.routing.kind === "match" && f && f.row >= 0 && g.node.routing.question.name === q.name) hot = true;
+      return hot;
+    };
+    const confidentOf = (c: Ctx) => {
+      const step = c.steps.get(nodeName);
+      const a = step?.kind === "judge" ? step.answers[q.name] : undefined;
+      return a ? a.confident : true;
+    };
+
+    if (q.spec.type === "bool") {
+      const t = Math.max(q.minConfidence ?? 0, q.minMargin ?? 0);
+      const marks = t > 0 ? [...new Set([(1 - t) / 2, (1 + t) / 2])] : [];
+      const bar = slider(`${q.name}: probability of yes`, p => host.setAnswer(nodeName, q.name, { type: "bool", p }));
+      const boolCriteria = q.spec.criteria;
+      if (boolCriteria) wireTip(bar.el, () => tipContent(`${q.name} = yes`, boolCriteria.true, `No: ${boolCriteria.false}`));
+      row.classList.add("bool");
+      row.append(top, meta, bar.el);
+      ups.push(c => {
+        const a = host.answer(nodeName, q);
+        const p = a.type === "bool" ? a.p : 0;
+        bar.set(p, marks);
+        const conf = confidentOf(c);
+        value.textContent = p.toFixed(2);
+        row.classList.toggle("hot", hotOf(c));
+        row.classList.toggle("low", c.traced && !conf);
+      });
+      return row;
+    }
+
+    // choice & score: stacked Decision Loop rows — each option has its own draggable bar + value.
+    const keys = optionKeys(q);
+    const criteria = q.spec.type === "score" ? q.spec.criteria : Object.values(q.spec.criteria);
+    const probsNow = () => {
+      const a = host.answer(nodeName, q);
+      return a.type === "choice" || a.type === "score" ? a.probabilities : Object.fromEntries(keys.map(k => [k, 1 / keys.length]));
+    };
+    const isScore = q.spec.type === "score";
+    const optRows = keys.map((k, i) => {
+      const crit = String(criteria[i] ?? "");
+      const lbl = isScore
+        ? el("span", "opt-k lvl", el("b", "", k), el("span", "opt-c", crit))
+        : el("span", "opt-k", k);
+      const val = el("span", "opt-p");
+      const bar = slider(`${q.name} = ${k}`, p => {
+        host.setAnswer(nodeName, q.name, { type: q.spec.type as "choice" | "score", probabilities: withShare(probsNow(), k, p) });
+      }, true);
+      const orow = el("div", "opt-row", lbl, bar.el, val);
+      if (crit) wireTip(lbl, () => tipContent(`${q.name} = ${k}`, crit, "Click to make this the top answer."));
+      lbl.addEventListener("click", () => {
+        const probs = probsNow();
+        const win = winnerOf(probs);
+        if (k !== win) {
+          host.setAnswer(nodeName, q.name, { type: q.spec.type as "choice" | "score",
+            probabilities: { ...probs, [k]: probs[win], [win]: probs[k] } });
+        }
+      });
+      return { k, orow, bar, val };
+    });
+    const list = el("div", isScore ? "opt-list levels" : "opt-list", ...optRows.map(o => o.orow));
+    if (!isScore) list.style.setProperty("--lw", `${Math.min(16, Math.max(...keys.map(k => k.length)))}ch`);
+    row.classList.add("multi");
+    row.append(top, meta, list);
+    const unit = el("span", "q-unit", "expected");
+    const num = el("span", "", "");
+    if (isScore) {
+      value.append(unit, num);
+      wireTip(value, () => tipContent(`${q.name}.expected`, "The probability-weighted average level, from 0 to " + (levels - 1) + ".", "Rules can compare against it directly."));
+    }
+    ups.push(c => {
+      const probs = probsNow();
+      const win = winnerOf(probs);
+      const expected = keys.reduce((a, k) => a + Number(k) * (probs[k] ?? 0), 0);
+      if (isScore) num.textContent = expected.toFixed(2);
+      else value.textContent = win;
+      const passWin = passPoint(q, probs, win);
+      for (const { k, orow, bar, val } of optRows) {
+        const p = probs[k] ?? 0;
+        const isWin = k === win;
+        bar.set(p, isWin && passWin !== undefined ? [passWin] : []);
+        val.textContent = p.toFixed(2);
+        orow.classList.toggle("win", isWin);
+      }
+      row.classList.toggle("hot", hotOf(c));
+      row.classList.toggle("low", c.traced && !confidentOf(c));
+    });
+    return row;
+  }
+
+  // 03 RULES: clean, standard & premium Decision Loop rows.
+  function rulesCard(g: Group, single: boolean): HTMLElement {
+    const node = g.node;
+    const routing = node.kind === "judge" ? node.routing : undefined;
+    const tag = node.kind === "guard" ? `guard ${node.name}` : node.kind === "escalate" ? `then ${node.name}`
+      : routing?.kind === "match" ? `match ${routing.question.name}` : single ? "route" : `route ${node.name}`;
+    const meta = node.kind === "escalate" ? "" : routing?.kind === "match" ? "one branch per option" : "first match wins";
+    const card = el("article", "card rules");
+    const list = el("ol", "rows");
+    const rows = g.rows.map((r, i) => {
+      const badgeLabel = r.kind === "when" ? "WHEN" : r.kind === "else" ? "ELSE" : r.kind === "then" ? "THEN" : "CASE";
+      const badge = el("span", `r-kw ${r.kind}`, badgeLabel);
+      const expr = el("code", "r-expr");
+      if (r.exprCode) expr.innerHTML = ruleHtml(r.exprCode);
+      else expr.innerHTML = `<span class="kw">${r.kind === "else" ? "otherwise" : "always"}</span>`;
+      const stateIcon = el("span", "r-state", icon(CHECK_SVG, 12, "r-chk"));
+      const to = el("span", "to", el("span", "arr", "→"), el("span", "dest", r.dest.label));
+      // The destination floats at the top right: short rules stay on one line, long ones wrap beneath it.
+      const li = el("li", "row linkable", badge, el("div", "r-body", el("span", "r-end", to, stateIcon), expr));
+      li.dataset.idx = String(i + 1);
+      wireCodeLink(li, r.span, r.refs);
+      refs.ruleRefs.push({ el: li, refs: r.refs });
+      list.append(li);
+      return li;
+    });
+    card.append(header(tag, meta || undefined), list);
+    const specials = g.specials.map(s => {
+      const sp = el("li", "sp linkable", el("span", "sk", s.exprCode),
+        el("span", "to", el("span", "arr", "→"), el("span", "dest", s.dest.label)),
+        el("span", "r-state", icon(CHECK_SVG, 12, "r-chk")));
+      wireCodeLink(sp, s.span);
+      return sp;
+    });
+    if (specials.length) card.append(el("ol", "foot specials", ...specials));
+    refs.rows.set(node, rows);
+    refs.specials.set(node, specials);
+    ups.push(c => {
+      const step = c.steps.get(node.name);
+      const f = c.fired.get(g) ?? { row: -1, special: -1 };
+      const final = c.last === node.name;
+      card.classList.toggle("dim", c.traced && !step);
+      rows.forEach((li, i) => {
+        const hot = i === f.row;
+        const skipped = c.traced && f.row >= 0 && i > f.row;
+        li.classList.toggle("hot", hot);
+        li.classList.toggle("skipped", skipped);
+        const to = li.querySelector<HTMLElement>(".to")!;
+        to.classList.toggle("pill", hot);
+        to.classList.toggle("final", hot && final && g.rows[i].dest.exit);
+      });
+      specials.forEach((sp, i) => {
+        const hot = i === f.special;
+        sp.classList.toggle("hot", hot);
+        const to = sp.querySelector<HTMLElement>(".to")!;
+        to.classList.toggle("pill", hot);
+        to.classList.toggle("final", hot && final && g.specials[i].dest.exit);
+      });
+      const sig = f.row >= 0 ? `r${f.row}` : f.special >= 0 ? `s${f.special}` : "";
+      if (sig && lastFired.get(node.name) !== sig) {
+        const target = f.row >= 0 ? rows[f.row] : specials[f.special];
+        target.classList.remove("flash");
+        void target.offsetWidth;
+        target.classList.add("flash");
+      }
+      lastFired.set(node.name, sig);
+    });
+    return card;
+  }
+
+  function build(next: Host) {
+    host = next;
+    ups = [];
+    const flow = host.flow;
+    const { groups, facts, prose, readsLocal } = shape(flow);
+    refs = { cards: new Map(), rules: new Map(), rows: new Map(), specials: new Map(), qEls: new Map(), ruleRefs: [], groups, readsLocal };
+    const guards = groups.filter(g => g.node.kind === "guard");
+    const calls = groups.filter(g => g.node.kind !== "guard");
+    const stages: Stage[] = [];
+    const inputCards: HTMLElement[] = [];
+    if (prose.length || !facts.length) { refs.prose = proseCard(prose); inputCards.push(refs.prose); }
+    else refs.prose = undefined;
+    if (facts.length) { refs.local = localCard(facts); inputCards.push(refs.local); } else refs.local = undefined;
+    stages.push({ key: "input", label: "INPUT", cards: inputCards, groups: [] });
+    const single = calls.length + guards.length <= 1 || (calls.length === 1 && !guards.length);
+    if (guards.length && calls.length) {
+      stages.push({ key: "guard", label: "GUARD", groups: guards, cards: guards.map(g => {
+        const c = rulesCard(g, single); refs.cards.set(g.node, c); refs.rules.set(g.node, c); return c;
+      }) });
+    }
+    if (calls.length) {
+      stages.push({ key: "model", label: "MODEL", groups: calls, cards: calls.map(g => { const c = modelCard(g); refs.cards.set(g.node, c); return c; }) });
+      stages.push({ key: "rules", label: "RULES", groups: calls, cards: calls.map(g => { const c = rulesCard(g, calls.length === 1); refs.rules.set(g.node, c); return c; }) });
+    } else {
+      stages.push({ key: "rules", label: "RULES", groups: guards, cards: guards.map(g => {
+        const c = rulesCard(g, guards.length === 1); refs.cards.set(g.node, c); refs.rules.set(g.node, c); return c;
+      }) });
+    }
+    stageCount = stages.length;
+    // Long rule expressions need a wider rules card than a three-column row can give them.
+    dense = groups.some(g => g.rows.some(r => r.exprCode.length > 72));
+    const cols = el("div", "cols");
+    stages.forEach((s, i) => {
+      if (i) {
+        const v = el("div", "vlink");
+        v.innerHTML = `<svg width="12" height="34" viewBox="0 0 12 34" aria-hidden="true"><circle cx="6" cy="4" r="3"/><path d="M6 7V25"/><path class="hd" d="M6 31 1.5 22 6 24.5 10.5 22Z"/></svg>`;
+        const reached = s.groups;
+        ups.push(c => v.classList.toggle("on", c.traced && (reached.length === 0 || reached.some(g => c.steps.has(g.node.name)))));
+        cols.append(v);
+      }
+      const eyebrow = el("div", "eyebrow", el("span", "num", String(i + 1).padStart(2, "0")), s.label);
+      const col = el("section", `col col-${s.key}`, eyebrow, el("div", "cards", ...s.cards));
+      wireDrag(col, eyebrow, s.key);
+      for (const card of s.cards) {
+        const h = card.querySelector<HTMLElement>(":scope > header.ch");
+        if (h) wireDrag(col, h, s.key);
+      }
+      cols.append(col);
+    });
+    if (refs.local) {
+      const lh = refs.local.querySelector<HTMLElement>(":scope > header.lh");
+      if (lh) wireDrag(refs.local, lh, "local");
+    }
+    root.replaceChildren(links, cols);
+    root.dataset.stages = String(stageCount);
+    root.classList.toggle("has-bypass", Boolean(refs.local && calls.some(g => readsLocal.has(g))));
+    applyOffsets(false);
+    update(host);
+    return stageCount;
+  }
+
+  // ── Free box dragging (01 / 02 / 03 / 04 + LOCAL) ───────────────────────
+  const offsets = new Map<string, { x: number; y: number }>();
+  const draggables = new Map<string, HTMLElement>();
+  let topZ = 2;
+
+  function syncMoved() {
+    let any = false;
+    offsets.forEach(o => { if (Math.abs(o.x) > 0.5 || Math.abs(o.y) > 0.5) any = true; });
+    root.classList.toggle("has-moved", any);
+    root.dispatchEvent(new CustomEvent("jevy-moved", { detail: { moved: any } }));
+  }
+
+  function applyOffsets(animate: boolean) {
+    draggables.forEach((node, key) => {
+      const o = offsets.get(key) ?? { x: 0, y: 0 };
+      node.classList.toggle("resetting", animate);
+      node.style.transform = o.x || o.y ? `translate3d(${o.x}px, ${o.y}px, 0)` : "";
+      if (!o.x && !o.y) node.style.zIndex = "";
+    });
+    syncMoved();
+    if (animate) {
+      const start = performance.now();
+      const tick = () => {
+        drawLinks();
+        if (performance.now() - start < 320) requestAnimationFrame(tick);
+        else draggables.forEach(n => n.classList.remove("resetting"));
+      };
+      requestAnimationFrame(tick);
+    } else {
+      relink();
+    }
+  }
+
+  function resetPositions(animate = true) {
+    offsets.clear();
+    applyOffsets(animate);
+  }
+
+  function wireDrag(target: HTMLElement, handle: HTMLElement, key: string) {
+    draggables.set(key, target);
+    handle.classList.add("drag-handle");
+    handle.addEventListener("dblclick", e => {
+      if ((e.target as HTMLElement).closest("button, input, select, textarea")) return;
+      if (offsets.size) { e.preventDefault(); resetPositions(true); }
+    });
+    handle.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement).closest("button, input, select, textarea")) return;
+      const sx = e.clientX, sy = e.clientY;
+      const start = offsets.get(key) ?? { x: 0, y: 0 };
+      let moved = false;
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - sx, dy = ev.clientY - sy;
+        if (!moved && Math.hypot(dx, dy) < 4) return;
+        if (!moved) {
+          moved = true;
+          handle.setPointerCapture(e.pointerId);
+          target.classList.remove("resetting");
+          target.classList.add("dragging");
+          document.body.classList.add("dragging-box");
+          target.style.zIndex = String(++topZ);
+          host.hideTip();
+        }
+        const next = { x: Math.round(start.x + dx), y: Math.round(start.y + dy) };
+        offsets.set(key, next);
+        target.style.transform = `translate3d(${next.x}px, ${next.y}px, 0)`;
+        syncMoved();
+        relink();
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        if (moved) {
+          if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+          target.classList.remove("dragging");
+          document.body.classList.remove("dragging-box");
+          // Suppress the click immediately following a drag.
+          const swallow = (ce: MouseEvent) => { ce.stopPropagation(); ce.preventDefault(); };
+          handle.addEventListener("click", swallow, { capture: true, once: true });
+          setTimeout(() => handle.removeEventListener("click", swallow, { capture: true }), 50);
+          relink();
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  function update(next: Host) {
+    host = next;
+    const trace = host.trace;
+    const steps = new Map<string, Step>();
+    let last: string | undefined;
+    for (const s of trace?.steps ?? []) if (s.kind !== "return") { steps.set(s.nodeId, s); last = s.nodeId; }
+    const fired = new Map<Group, { row: number; special: number }>();
+    for (const g of refs.groups) fired.set(g, firedOf(g, steps.get(g.node.name)));
+    ctx = { steps, traced: Boolean(trace), last, fired };
+    for (const u of ups) u(ctx);
+    relink();
+  }
+
+  // ── Connectors (follow freely dragged boxes in any direction) ───────────
+  let frame = 0;
+  function relink() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(drawLinks);
+  }
+  function drawLinks() {
+    const moved = root.classList.contains("has-moved");
+    if (layout === "tall" && !moved) { links.innerHTML = ""; return; }
+    const base = root.getBoundingClientRect();
+    links.setAttribute("width", String(root.scrollWidth));
+    links.setAttribute("height", String(root.scrollHeight));
+    const box = (node: Element) => {
+      const r = node.getBoundingClientRect();
+      return { l: r.left - base.left, r: r.right - base.left, t: r.top - base.top, b: r.bottom - base.top, w: r.width, h: r.height };
+    };
+    const ON = "var(--accent)", OFF = "var(--link-off)", SLATE = "var(--slate)";
+    const out: string[] = [];
+    const n = (v: number) => Math.round(v * 10) / 10;
+    const dot = (x: number, y: number, c: string) => `<circle cx="${n(x)}" cy="${n(y)}" r="3" fill="${c}" stroke="var(--canvas)" stroke-width="2"/>`;
+    const head = (x: number, y: number, rot: number, c: string) =>
+      `<path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="${c}" stroke="${c}" stroke-width="0.75" stroke-linejoin="round" transform="translate(${n(x)} ${n(y)}) rotate(${rot})"/>`;
+    const elbowH = (x1: number, y1: number, x2: number, y2: number, on: boolean) => {
+      const c = on ? ON : OFF;
+      const dir = x2 >= x1 ? 1 : -1;
+      const mx = (x1 + x2) / 2, rr = Math.min(8, Math.abs(y2 - y1) / 2, Math.abs(x2 - x1) / 2), s = Math.sign(y2 - y1);
+      const d = Math.abs(y2 - y1) < 1 ? `M${n(x1)} ${n(y1)} H${n(x2 - dir * 5)}`
+        : `M${n(x1)} ${n(y1)} H${n(mx - dir * rr)} Q${n(mx)} ${n(y1)} ${n(mx)} ${n(y1 + s * rr)} V${n(y2 - s * rr)} Q${n(mx)} ${n(y2)} ${n(mx + dir * rr)} ${n(y2)} H${n(x2 - dir * 5)}`;
+      out.push(`<path d="${d}" stroke="${c}" stroke-width="1.75" stroke-linecap="round" fill="none"/>` + dot(x1, y1, c) + head(x2, y2, dir > 0 ? 0 : 180, c));
+    };
+    const elbowV = (x1: number, y1: number, x2: number, y2: number, on: boolean) => {
+      const c = on ? ON : OFF;
+      const dir = y2 >= y1 ? 1 : -1;
+      const my = (y1 + y2) / 2, rr = Math.min(8, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2), s = Math.sign(x2 - x1);
+      const d = Math.abs(x2 - x1) < 1 ? `M${n(x1)} ${n(y1)} V${n(y2 - dir * 5)}`
+        : `M${n(x1)} ${n(y1)} V${n(my - dir * rr)} Q${n(x1)} ${n(my)} ${n(x1 + s * rr)} ${n(my)} H${n(x2 - s * rr)} Q${n(x2)} ${n(my)} ${n(x2)} ${n(my + dir * rr)} V${n(y2 - dir * 5)}`;
+      out.push(`<path d="${d}" stroke="${c}" stroke-width="1.75" stroke-linecap="round" fill="none"/>` + dot(x1, y1, c) + head(x2, y2, dir > 0 ? 90 : -90, c));
+    };
+    const mid = (node: Element) => { const b = box(node); return b.t + b.h / 2; };
+    const within = (y: number, b: { t: number; b: number }) => clamp(y, b.t + 28, b.b - 28);
+    const connect = (s: ReturnType<typeof box>, t: ReturnType<typeof box>, on: boolean, yPref?: number, yTargetPref?: number) => {
+      if (t.l > s.r + 4) {
+        const y2 = within(yTargetPref ?? yPref ?? (s.t + s.h / 2), t);
+        const y1 = within(yPref ?? y2, s);
+        elbowH(s.r, y1, t.l - 3, y2, on);
+      } else if (moved && s.l > t.r + 4) {
+        const y2 = within(yTargetPref ?? yPref ?? (s.t + s.h / 2), t);
+        const y1 = within(yPref ?? y2, s);
+        elbowH(s.l, y1, t.r + 3, y2, on);
+      } else if (moved && t.t > s.b + 4) {
+        elbowV(s.l + s.w / 2, s.b, t.l + t.w / 2, t.t - 3, on);
+      } else if (moved && s.t > t.b + 4) {
+        elbowV(s.l + s.w / 2, s.t, t.l + t.w / 2, t.b + 3, on);
+      }
+    };
+
+    const { groups } = refs;
+    const traced = ctx.traced;
+    const first = groups[0];
+    const source = refs.prose ?? refs.local;
+    const firstCard = first && refs.cards.get(first.node);
+    if (source && firstCard) {
+      const s = box(source), t = box(firstCard);
+      const headY = source === refs.prose ? s.t + Math.min(s.h / 2, 46 + (s.h - 46) / 2) : s.t + s.h / 2;
+      connect(s, t, traced, headY);
+    }
+    for (const g of groups) {
+      const f = ctx.fired.get(g);
+      if (g.node.kind === "guard") {
+        const rows = refs.rows.get(g.node) ?? [];
+        const from = refs.cards.get(g.node);
+        g.rows.forEach((r, i) => {
+          if (r.dest.exit) return;
+          const target = groups.find(x => x.node.name === r.dest.label);
+          const card = target && refs.cards.get(target.node);
+          if (!card || !from || card === from) return;
+          const s = box(from), t = box(card);
+          const y = mid(rows[i]);
+          connect(s, t, traced && f?.row === i, y, within(y, t));
+        });
+        continue;
+      }
+      const card = refs.cards.get(g.node), rules = refs.rules.get(g.node);
+      if (!card || !rules || card === rules) continue;
+      const s = box(card), t = box(rules);
+      const rows = refs.rows.get(g.node) ?? [], specials = refs.specials.get(g.node) ?? [];
+      const hot = f && f.row >= 0 ? rows[f.row] : f && f.special >= 0 ? specials[f.special] : undefined;
+      const y = hot ? mid(hot) : within(s.t + 46 + (s.h - 46) / 2, t);
+      const step = ctx.steps.get(g.node.name);
+      const called = traced && step !== undefined && step.kind !== "guard" && step.attempted;
+      connect(s, t, called, within(y, s), y);
+    }
+    const reader = groups.find(g => g.node.kind !== "guard" && refs.readsLocal.has(g));
+    const rules = reader && refs.rules.get(reader.node);
+    if (refs.local && rules && (layout === "wide" || moved)) {
+      const l = box(refs.local), t = box(rules);
+      const cols = [...root.querySelectorAll(".col")].map(c => box(c).b);
+      const bottom = Math.max(...cols, l.b, t.b);
+      const x1 = l.l + l.w / 2, x2 = t.l + Math.min(96, t.w / 3), y = bottom + 34, tip = t.b + 6;
+      const dir = x2 >= x1 ? 1 : -1;
+      const rr = Math.min(10, Math.abs(x2 - x1) / 2);
+      const path = Math.abs(x2 - x1) < 2
+        ? `M${n(x1)} ${n(l.b + 4)} V${n(tip + 5)}`
+        : `M${n(x1)} ${n(l.b + 4)} V${n(y - rr)} Q${n(x1)} ${n(y)} ${n(x1 + dir * rr)} ${n(y)} H${n(x2 - dir * rr)} Q${n(x2)} ${n(y)} ${n(x2)} ${n(y - rr)} V${n(tip + 5)}`;
+      out.push(`<path d="${path}" fill="none" stroke="${SLATE}" stroke-width="1.75" stroke-dasharray="5 5"/>`);
+      out.push(dot(x1, l.b, SLATE) + head(x2, tip, -90, SLATE));
+      const model = root.querySelector(".col-model");
+      const lx = moved ? (x1 + x2) / 2 : (model ? box(model).l + box(model).w / 2 : (x1 + x2) / 2), lw = 152;
+      out.push(`<rect x="${n(lx - lw / 2)}" y="${n(y - 11)}" width="${lw}" height="22" rx="11" fill="var(--canvas)" stroke="var(--hair-2)"/>` +
+        `<text x="${n(lx)}" y="${n(y + 3.8)}" text-anchor="middle" class="bypass">bypasses the model</text>`);
+    }
+    links.innerHTML = out.join("");
+  }
+
+  return {
+    build,
+    update,
+    relink,
+    resetPositions,
+    get stages() { return stageCount; },
+    get dense() { return dense; },
+    setLayout(next: Layout) {
+      layout = next;
+      root.dataset.layout = next;
+      relink();
+    },
+  };
+}

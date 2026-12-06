@@ -1,0 +1,21 @@
+{
+  "description": "Cycles are rejected",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nguard a { else -> b }\nguard b { else -> a }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY101",
+        "message": "Cycle: a -> b -> a",
+        "span": {
+          "line": 6,
+          "col": 19,
+          "endLine": 6,
+          "endCol": 20
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

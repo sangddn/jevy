@@ -1,0 +1,30 @@
+{
+  "description": "Arms after when true are dead (warning)",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nguard a { when true -> return { value: \"first\" } else -> return { value: \"dead\" } }\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [
+      {
+        "code": "JY107",
+        "message": "Arm follows an unconditional when true",
+        "span": {
+          "line": 5,
+          "col": 50,
+          "endLine": 5,
+          "endCol": 54
+        },
+        "severity": "warning"
+      }
+    ],
+    "analysis": {
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 0,
+      "worstCaseCostUsd": 0,
+      "worstCaseLatencyMs": 1,
+      "estimateModels": [],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

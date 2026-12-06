@@ -1,0 +1,5 @@
+{
+  "alert": "checkout-api p99 at 4.8 s and 5xx at 12% since 03:09. Card payments in the EU are timing out at submit.",
+  "tier": 1,
+  "deploy_age_min": 11
+}

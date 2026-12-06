@@ -1,0 +1,21 @@
+{
+  "description": "Question labels are out of scope in on error",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: result }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY201",
+        "message": "\"result\" is out of scope",
+        "span": {
+          "line": 8,
+          "col": 31,
+          "endLine": 8,
+          "endCol": 37
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,421 @@
+{
+  "description": "Edge semantics: escalation",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } min_confidence: 0.75 }\n  on uncertain -> second_pass\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\nescalate second_pass { state: [input.x] ask: \"Try again.\" returns: output on error -> return { value: \"fallback\" } }",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "uncertain judgment escalates",
+      "input": {
+        "x": "first"
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.65,
+                "right": 0.35
+              }
+            }
+          }
+        },
+        "second_pass": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "{\"value\":\"second pass\"}"
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "second pass"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.65,
+                  "margin": 0.30000000000000004,
+                  "entropy": 0.934068055375491,
+                  "probabilities": {
+                    "left": 0.65,
+                    "right": 0.35
+                  },
+                  "label": "left",
+                  "confidence": 0.30000000000000004,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "second_pass"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "value": {
+                "value": "second pass"
+              },
+              "kind": "escalate",
+              "nodeId": "second_pass",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "then",
+                  "taken": true
+                }
+              ],
+              "succeeded": true,
+              "matchedBranch": "then",
+              "next": "second_pass:return:then"
+            },
+            {
+              "kind": "return",
+              "nodeId": "second_pass",
+              "output": {
+                "value": "second pass"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000042,
+          "judgeCalls": 1,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "schema violation takes on error",
+      "input": {
+        "x": "first"
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.65,
+                "right": 0.35
+              }
+            }
+          }
+        },
+        "second_pass": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "{\"other\":1}"
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "fallback"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.65,
+                  "margin": 0.30000000000000004,
+                  "entropy": 0.934068055375491,
+                  "probabilities": {
+                    "left": 0.65,
+                    "right": 0.35
+                  },
+                  "label": "left",
+                  "confidence": 0.30000000000000004,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "second_pass"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "errorCode": "schema_violation",
+              "kind": "escalate",
+              "nodeId": "second_pass",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "succeeded": false,
+              "matchedBranch": "on error",
+              "next": "second_pass:return:on error"
+            },
+            {
+              "kind": "return",
+              "nodeId": "second_pass",
+              "output": {
+                "value": "fallback"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000042,
+          "judgeCalls": 1,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "escalation error takes on error",
+      "input": {
+        "x": "first"
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.65,
+                "right": 0.35
+              }
+            }
+          }
+        },
+        "second_pass": {
+          "error": "network"
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "fallback"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.65,
+                  "margin": 0.30000000000000004,
+                  "entropy": 0.934068055375491,
+                  "probabilities": {
+                    "left": 0.65,
+                    "right": 0.35
+                  },
+                  "label": "left",
+                  "confidence": 0.30000000000000004,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "second_pass"
+            },
+            {
+              "responseModel": null,
+              "responseId": null,
+              "provider": "mock",
+              "costUsd": null,
+              "inputTokens": null,
+              "outputTokens": null,
+              "replayed": false,
+              "attempted": true,
+              "errorCode": "network",
+              "kind": "escalate",
+              "nodeId": "second_pass",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "succeeded": false,
+              "matchedBranch": "on error",
+              "next": "second_pass:return:on error"
+            },
+            {
+              "kind": "return",
+              "nodeId": "second_pass",
+              "output": {
+                "value": "fallback"
+              }
+            }
+          ],
+          "totalCostUsd": null,
+          "judgeCalls": 1,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

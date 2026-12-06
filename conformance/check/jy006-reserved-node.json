@@ -1,0 +1,43 @@
+{
+  "description": "Reserved node name",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> a\nleaf answer { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY104",
+        "message": "Unknown target \"a\"",
+        "span": {
+          "line": 4,
+          "col": 10,
+          "endLine": 4,
+          "endCol": 11
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY102",
+        "message": "Unreachable node \"answer\"",
+        "span": {
+          "line": 5,
+          "col": 6,
+          "endLine": 5,
+          "endCol": 12
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY006",
+        "message": "Reserved node name \"answer\"",
+        "span": {
+          "line": 5,
+          "col": 6,
+          "endLine": 5,
+          "endCol": 12
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

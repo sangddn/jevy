@@ -1,0 +1,20 @@
+{
+  "description": "Escalation with a record-union return type",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Pick = { value: \"card\" } | { value: \"cash\" }\ninput { x: string }\noutput { value: \"card\" | \"cash\" }\nstart -> decide_payment\nescalate decide_payment {\n  state: [input.x]\n  ask: \"Which payment method?\"\n  returns: Pick\n  then -> return { value: answer.value }\n  on error -> return { value: \"cash\" }\n}",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 1,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.0003422,
+      "worstCaseLatencyMs": 3000,
+      "estimateModels": [
+        "openai/gpt-6-luna"
+      ],
+      "nodeCount": 1,
+      "sensitiveFields": []
+    }
+  }
+}

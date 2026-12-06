@@ -1,0 +1,21 @@
+{
+  "description": "Duplicate state key",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return { value: \"error\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY009",
+        "message": "Duplicate name \"x\"",
+        "span": {
+          "line": 6,
+          "col": 25,
+          "endLine": 6,
+          "endCol": 26
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

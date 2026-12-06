@@ -1,0 +1,173 @@
+//! Runs every fixture under `conformance/` against the Rust core.
+//!
+//! Fixtures are generated from the TypeScript reference (`conformance/tools/generate.mjs`).
+//! Numbers must match exactly, except for a 1e-12 relative tolerance that absorbs ULP-level
+//! differences between platform `log2` implementations in entropy.
+
+use jevy_core::api::{start_session_json, step_session_json};
+use jevy_core::{check_flow, compile, normalize, parse_flow, CompilePolicy, QuestionSpec, Session, SessionOptions, Step};
+use serde_json::{Map, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../conformance")
+}
+
+fn fixtures(dir: &str) -> Vec<(String, Value)> {
+    let mut entries: Vec<_> = fs::read_dir(root().join(dir))
+        .unwrap_or_else(|e| panic!("conformance/{dir}: {e}"))
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    entries.sort();
+    entries
+        .into_iter()
+        .map(|path| {
+            let text = fs::read_to_string(&path).unwrap();
+            (path.file_name().unwrap().to_string_lossy().into_owned(), serde_json::from_str(&text).unwrap())
+        })
+        .collect()
+}
+
+/// Structural JSON equality: same keys (any order), same array order, numbers within 1e-12.
+fn diff(actual: &Value, expected: &Value, path: &str) -> Option<String> {
+    match (actual, expected) {
+        (Value::Number(a), Value::Number(e)) => {
+            let (a, e) = (a.as_f64().unwrap(), e.as_f64().unwrap());
+            let close = a == e || (a - e).abs() <= 1e-12 * a.abs().max(e.abs());
+            (!close).then(|| format!("{path}: {a} != {e}"))
+        }
+        (Value::Array(a), Value::Array(e)) => {
+            if a.len() != e.len() {
+                return Some(format!("{path}: length {} != {}\n  actual   {}\n  expected {}", a.len(), e.len(), actual, expected));
+            }
+            a.iter().zip(e).enumerate().find_map(|(i, (a, e))| diff(a, e, &format!("{path}[{i}]")))
+        }
+        (Value::Object(a), Value::Object(e)) => {
+            let missing: Vec<_> = e.keys().filter(|k| !a.contains_key(*k)).collect();
+            let extra: Vec<_> = a.keys().filter(|k| !e.contains_key(*k)).collect();
+            if !missing.is_empty() || !extra.is_empty() {
+                return Some(format!("{path}: missing {missing:?}, extra {extra:?}\n  actual   {actual}\n  expected {expected}"));
+            }
+            e.iter().find_map(|(k, e)| diff(&a[k], e, &format!("{path}.{k}")))
+        }
+        _ => (actual != expected).then(|| format!("{path}: {actual} != {expected}")),
+    }
+}
+
+fn report(kind: &str, passed: usize, failures: Vec<String>) {
+    eprintln!("conformance/{kind}: {passed} passed, {} failed", failures.len());
+    assert!(failures.is_empty(), "{} {kind} fixture(s) failed:\n\n{}", failures.len(), failures.join("\n\n"));
+}
+
+#[test]
+fn check_fixtures() {
+    let (mut passed, mut failures) = (0, Vec::new());
+    for (name, fixture) in fixtures("check") {
+        let source = fixture["source"].as_str().unwrap();
+        let policy = fixture.get("policy").map(CompilePolicy::from_json).unwrap_or_default();
+        match diff(&check_flow(source, &policy).to_json(), &fixture["expected"], "$") {
+            None => passed += 1,
+            Some(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    assert!(passed >= 4, "expected at least the four examples");
+    report("check", passed, failures);
+}
+
+#[test]
+fn parse_fixtures() {
+    let (mut passed, mut failures) = (0, Vec::new());
+    for (name, fixture) in fixtures("parse") {
+        let program = parse_flow(fixture["source"].as_str().unwrap()).expect("examples parse");
+        match diff(&program.to_json(), &fixture["expected"], "$") {
+            None => passed += 1,
+            Some(error) => failures.push(format!("{name}: {error}")),
+        }
+    }
+    report("parse", passed, failures);
+}
+
+#[test]
+fn normalize_fixtures() {
+    let (mut passed, mut failures) = (0, Vec::new());
+    for (name, fixture) in fixtures("normalize") {
+        for case in fixture["cases"].as_array().unwrap() {
+            let question = QuestionSpec::from_json(&case["question"]).unwrap();
+            let actual = normalize(case.get("raw"), &question).to_json();
+            match diff(&actual, &case["expected"], "$") {
+                None => passed += 1,
+                Some(error) => failures.push(format!("{name} / {}: {error}", case["name"])),
+            }
+        }
+    }
+    report("normalize", passed, failures);
+}
+
+fn merged_options(fixture: &Value, case: &Value) -> Value {
+    let mut options: Map<String, Value> = fixture["options"].as_object().cloned().unwrap_or_default();
+    if let Some(extra) = case.get("options").and_then(Value::as_object) {
+        options.extend(extra.clone());
+    }
+    Value::Object(options)
+}
+
+/// Drives a session the way a host would: look up the scripted response for each request.
+fn drive(source: &str, case: &Value, options: &Value) -> Value {
+    let flow = compile(source, &CompilePolicy::default()).expect("eval fixtures compile");
+    let mut session = Session::new(flow, &case["input"], SessionOptions::from_json(options));
+    let mut step = session.step();
+    loop {
+        let node = match &step {
+            Step::NeedJudgment(request) => request.node_id.clone(),
+            Step::NeedEscalation(request) => request.node_id.clone(),
+            Step::Done { output, trace } => {
+                return serde_json::json!({ "output": output, "trace": trace.to_json() });
+            }
+            Step::Failed(error) => return serde_json::json!({ "error": error.to_json() }),
+        };
+        let response = case["responses"].get(&node).unwrap_or_else(|| panic!("{}: no scripted response for {node}", case["name"]));
+        step = session.supply_json(response);
+    }
+}
+
+/// The same run through the stateless JSON boundary that every binding uses.
+fn drive_json(source: &str, case: &Value, options: &Value) -> Value {
+    let mut envelope: Value =
+        serde_json::from_str(&start_session_json(source, &case["input"].to_string(), Some(&options.to_string()))).unwrap();
+    loop {
+        let step = envelope["step"].clone();
+        match step["status"].as_str().unwrap() {
+            "done" => return serde_json::json!({ "output": step["output"], "trace": step["trace"] }),
+            "failed" => return serde_json::json!({ "error": step["error"] }),
+            _ => {
+                let node = step["request"]["nodeId"].as_str().unwrap();
+                let response = &case["responses"][node];
+                envelope =
+                    serde_json::from_str(&step_session_json(&envelope["session"].to_string(), &response.to_string())).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn eval_fixtures() {
+    let (mut passed, mut failures) = (0, Vec::new());
+    for (name, fixture) in fixtures("eval") {
+        let source = fixture["source"].as_str().unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let options = merged_options(&fixture, case);
+            let label = format!("{name} / {}", case["name"]);
+            match diff(&drive(source, case, &options), &case["expected"], "$") {
+                None => passed += 1,
+                Some(error) => failures.push(format!("{label}: {error}")),
+            }
+            if let Some(error) = diff(&drive_json(source, case, &options), &case["expected"], "$") {
+                failures.push(format!("{label} (JSON boundary): {error}"));
+            }
+        }
+    }
+    assert!(passed >= 4, "expected at least one run per example");
+    report("eval", passed, failures);
+}

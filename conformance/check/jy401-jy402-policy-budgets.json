@@ -1,0 +1,36 @@
+{
+  "description": "Host call and cost caps",
+  "source": "flow Branches 1.0.0 { model: \"typesafe/jev-1.14\" escalate_model: \"openai/gpt-6-luna\" max_state_tokens: 3 max_calls: 1 }\ninput { flag: boolean }\noutput { value: string }\nstart -> fork\nguard fork { when input.flag -> d else -> e }\njudge d { state: [input.flag]\n  q: bool { ask: \"x\" true: \"y\" false: \"z\" default: false }\n  route { else -> return { value: \"judge\" } }\n}\nescalate e { state: [input.flag] ask: \"abc\" returns: output max_output_tokens: 2\n  on error -> return { value: \"escalate failed\" }\n}",
+  "policy": {
+    "maxCalls": 0,
+    "maxCostUsd": 0.0000025
+  },
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY401",
+        "message": "Worst path needs 1 calls, budget is 0",
+        "span": {
+          "line": 1,
+          "col": 106,
+          "endLine": 1,
+          "endCol": 115
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY402",
+        "message": "Estimated cost of the worst path is $0.0000050000000, budget is $0.0000025",
+        "span": {
+          "line": 1,
+          "col": 6,
+          "endLine": 1,
+          "endCol": 14
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

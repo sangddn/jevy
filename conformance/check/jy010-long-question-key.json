@@ -1,0 +1,32 @@
+{
+  "description": "Question keys are capped at 64 characters",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx: score { ask: \"How much?\" levels [\"Level 0\", \"Level 1\", \"Level 2\", \"Level 3\", \"Level 4\", \"Level 5\", \"Level 6\", \"Level 7\", \"Level 8\", \"Level 9\", \"Level 10\"] }\n  on error -> return { value: \"error\" }\n  route { else -> return { value: \"ok\" } }\n}\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY010",
+        "message": "Question names must match [A-Za-z0-9_-]{1,64}",
+        "span": {
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 68
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY502",
+        "message": "OpenAI Luna rejects more than 10 score levels at runtime",
+        "span": {
+          "line": 7,
+          "col": 3,
+          "endLine": 7,
+          "endCol": 68
+        },
+        "severity": "warning"
+      }
+    ],
+    "analysis": null
+  }
+}

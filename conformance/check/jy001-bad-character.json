@@ -1,0 +1,21 @@
+{
+  "description": "Unexpected character is a lexical error",
+  "source": "flow X 1.0.0 {\n    $\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY001",
+        "severity": "error",
+        "message": "Unexpected character \"$\"",
+        "span": {
+          "line": 2,
+          "col": 5,
+          "endLine": 2,
+          "endCol": 6
+        }
+      }
+    ],
+    "analysis": null
+  }
+}

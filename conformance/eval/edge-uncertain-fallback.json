@@ -1,0 +1,82 @@
+{
+  "description": "Edge semantics: uncertain-fallback",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput { value: string }\nstart -> choose\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on uncertain -> return { value: \"safe\" }\n  match result {\n    left -> return { value: \"left\" }\n    right -> return { value: \"right\" }\n  }\n}\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "request error falls back to on uncertain",
+      "input": {
+        "x": "a"
+      },
+      "responses": {
+        "choose": {
+          "error": "timeout"
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "safe"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": null,
+              "responseId": null,
+              "provider": "mock",
+              "costUsd": null,
+              "inputTokens": null,
+              "outputTokens": null,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {},
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "choose:return:on uncertain",
+              "failure": {
+                "code": "timeout",
+                "questions": [
+                  "result"
+                ],
+                "details": {
+                  "result": "timeout"
+                },
+                "request": true
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "choose",
+              "output": {
+                "value": "safe"
+              }
+            }
+          ],
+          "totalCostUsd": null,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

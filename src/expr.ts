@@ -1,0 +1,257 @@
+import type { Expr } from "./ast.js";
+import { canonical, get } from "./data.js";
+import { BOOLEAN, INVALID, NUMBER, STRING, fieldType, hasNull, isSubtype, literalType, members, union, uniqueNames, withoutNull, type Report, type Type } from "./types.js";
+
+export function visitExpr(expr: Expr, visit: (expr: Expr) => boolean | void): void {
+  if (visit(expr) === false) return;
+  switch (expr.kind) {
+    case "field": visitExpr(expr.base, visit); break;
+    case "array": expr.items.forEach(item => visitExpr(item, visit)); break;
+    case "record": expr.fields.forEach(field => visitExpr(field.value, visit)); break;
+    case "call": expr.args.forEach(arg => visitExpr(arg, visit)); break;
+    case "not": visitExpr(expr.operand, visit); break;
+    case "binary": visitExpr(expr.left, visit); visitExpr(expr.right, visit); break;
+  }
+}
+
+export function pathOf(expr: Expr): string | undefined {
+  if (expr.kind === "name") return expr.name;
+  if (expr.kind !== "field") return undefined;
+  const base = pathOf(expr.base);
+  return base === undefined ? undefined : `${base}.${expr.name}`;
+}
+
+export function inputReads(expr: Expr, visit: (path: string, expr: Expr) => void): void {
+  visitExpr(expr, node => {
+    const path = pathOf(node);
+    if (path === "input" || path?.startsWith("input.")) {
+      visit(path, node);
+      return false; // Do not count a read of input.record.public as a read of all of input.
+    }
+  });
+}
+
+export function accessesInput(path: string, field: string): boolean {
+  const sensitive = "input." + field;
+  return path === sensitive || path.startsWith(sensitive + ".") || sensitive.startsWith(path + ".");
+}
+
+export function narrowed(test: Expr, truth: boolean, known: ReadonlySet<string>): ReadonlySet<string> {
+  if (test.kind !== "binary") return known;
+  if (test.op === "and" && truth) return narrowed(test.right, truth, narrowed(test.left, truth, known));
+  if (test.op !== (truth ? "!=" : "==")) return known;
+  const path = test.left.kind === "literal" && test.left.value === null ? pathOf(test.right)
+    : test.right.kind === "literal" && test.right.value === null ? pathOf(test.left) : undefined;
+  return path ? new Set([...known, path]) : known;
+}
+
+export interface QuestionType {
+  label: Type;
+  fields: Type;
+  levels?: number;
+}
+
+export interface Scope {
+  input: Type;
+  answer?: Type;
+  questions?: ReadonlyMap<string, QuestionType>;
+}
+
+const scalarInvalid = (type: Type) => members(type).some(m => m.kind === "invalid");
+const overlaps = (a: Type, b: Type): boolean => a.kind === "never" || b.kind === "never"
+  || members(a).some(x => members(b).some(y => isSubtype(x, y) || isSubtype(y, x)));
+const widenScalar = (type: Type): Type => union(members(type).map(member =>
+  member.kind === "literal" ? { kind: typeof member.value as "string" | "number" | "boolean" } : member));
+const comparable = (a: Type, b: Type): boolean => overlaps(widenScalar(a), widenScalar(b));
+
+export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlySet<string> = new Set()): Type {
+  const here = (code: string, message: string) => (report(code, message, expr.span), INVALID);
+  const need = (actual: Type, wanted: Type, at: Expr): boolean => {
+    if (isSubtype(actual, wanted)) return true;
+    const optional = hasNull(actual) && isSubtype(withoutNull(actual), wanted);
+    report(optional ? "JY203" : "JY202",
+      optional ? "Narrow the optional value or use ??" : `Expected ${wanted.kind}`, at.span);
+    return false;
+  };
+  const refined = (type: Type) => known.has(pathOf(expr) ?? "") ? withoutNull(type) : type;
+  const child = (node: Expr, facts = known) => infer(node, scope, report, facts);
+
+  switch (expr.kind) {
+    case "literal":
+      return typeof expr.value === "number" && !Number.isFinite(expr.value)
+        ? here("JY202", "Number is not finite") : literalType(expr.value);
+    case "name": {
+      const type = expr.name === "answer" ? scope.answer : scope.questions?.get(expr.name)?.label;
+      return type ? refined(type) : here("JY201", `"${expr.name}" is out of scope`);
+    }
+    case "field": {
+      const question = expr.base.kind === "name" ? scope.questions?.get(expr.base.name) : undefined;
+      const base = question?.fields ?? (expr.base.kind === "name" && expr.base.name === "input"
+        ? scope.input : child(expr.base));
+      if (question && expr.name === "expected" && question.levels === undefined)
+        return here("JY202", ".expected is only available on a score question");
+      if (hasNull(base)) return here("JY203", "Narrow the optional record before accessing its fields");
+      const type = fieldType(base, expr.name);
+      return type ? refined(type) : here("JY201", `Unknown field "${pathOf(expr) ?? expr.name}"`);
+    }
+    case "array": return { kind: "array", item: union(expr.items.map(item => child(item))) };
+    case "record":
+      uniqueNames(expr.fields, report);
+      return { kind: "record", fields: expr.fields.map(field => ({ name: field.name, type: child(field.value) })) };
+    case "not":
+      need(child(expr.operand), BOOLEAN, expr.operand);
+      return BOOLEAN;
+    case "call": {
+      const types = expr.args.map(arg => child(arg));
+      const arity = ["lower", "len"].includes(expr.name) ? 1 : 2;
+      if (types.length !== arity) return here("JY202", `${expr.name} expects ${arity} arguments`);
+      if (expr.name === "len") {
+        const type = types[0];
+        const valid = (t: Type) => members(t).every(m => m.kind === "array" || isSubtype(m, STRING));
+        if (!valid(type)) return here(hasNull(type) && valid(withoutNull(type)) ? "JY203" : "JY202",
+          "len expects a non-null string or list");
+        return NUMBER;
+      }
+      if (expr.name === "any_in") {
+        const valid = (type: Type) => members(type).every(m => m.kind === "array" || m.kind === "invalid");
+        const [left, right] = types.map((type, i) => {
+          if (valid(type)) return true;
+          report(hasNull(type) && valid(withoutNull(type)) ? "JY203" : "JY202",
+            "any_in expects a non-null list", expr.args[i].span);
+          return false;
+        });
+        if (left && right && !types.some(scalarInvalid)
+          && !comparable(arrayItem(types[0]), arrayItem(types[1]))) {
+          return here("JY202", "any_in expects compatible lists");
+        }
+        return BOOLEAN;
+      }
+      types.forEach((type, i) => need(type, STRING, expr.args[i]));
+      return expr.name === "lower" ? STRING : BOOLEAN;
+    }
+    case "binary": {
+      const { left, right, op } = expr;
+      const a = child(left);
+      const b = child(right, op === "and" ? narrowed(left, true, known)
+        : op === "or" ? narrowed(left, false, known) : known);
+      if (op === "??") return union([withoutNull(a), ...(hasNull(a) ? [b] : [])]);
+      if (op === "and" || op === "or") {
+        need(a, BOOLEAN, left); need(b, BOOLEAN, right);
+        return BOOLEAN;
+      }
+      if (scalarInvalid(a) || scalarInvalid(b)) return INVALID;
+      if (op === "in" || op === "not in") {
+        const nullSafe = withoutNull(b);
+        if (!members(nullSafe).every(type => type.kind === "array") || nullSafe.kind === "never")
+          return here("JY202", "Membership requires a compatible list");
+        if (hasNull(b)) return here("JY203", "Narrow the optional list before testing membership");
+        if (hasNull(a) && !hasNull(arrayItem(b)))
+          return here("JY203", "Narrow the optional value before testing membership");
+        const item = arrayItem(b);
+        if (!members(item).every(member => comparable(a, member)) || !validDomainList(left, item, scope))
+          return here("JY202", "Membership requires a compatible list");
+        return BOOLEAN;
+      }
+
+      const eq = op === "==" || op === "!=";
+      if (!eq && (hasNull(a) || hasNull(b))) return here("JY203", "Narrow optional values before ordering them");
+      if (eq && (hasNull(a) || hasNull(b)) && left.kind !== "literal" && right.kind !== "literal")
+        return here("JY203", "Narrow optional values before comparing them to another path");
+      if (!validDomainLiteral(left, right, scope) || !validDomainLiteral(right, left, scope))
+        return here("JY202", "Compared value is outside the question's domain");
+      if (eq) {
+        // Comparisons to null are total, including for paths already narrowed.
+        if (a.kind !== "null" && b.kind !== "null" && !comparable(withoutNull(a), withoutNull(b)))
+          return here("JY202", "Cannot compare values of incompatible types");
+      } else if (!(isSubtype(a, NUMBER) && isSubtype(b, NUMBER))
+        && !(isSubtype(a, STRING) && isSubtype(b, STRING))) {
+        return here("JY202", "Ordering requires two numbers or two strings");
+      }
+      return BOOLEAN;
+    }
+  }
+}
+
+function arrayItem(type: Type): Type {
+  return union(members(type).map(item => item.kind === "array" ? item.item : INVALID));
+}
+
+function validDomainLiteral(path: Expr, literal: Expr, scope: Scope): boolean {
+  if (literal.kind !== "literal") return true;
+  const key = pathOf(path);
+  if (!key) return true;
+  const q = scope.questions?.get(key);
+  if (q?.levels !== undefined) return typeof literal.value === "number" && literal.value >= 0 && literal.value <= q.levels - 1;
+  if (path.kind === "field" && path.name === "p" && path.base.kind === "name"
+    && scope.questions?.has(path.base.name) && literal.value !== null)
+    return typeof literal.value === "number" && literal.value >= 0 && literal.value <= 1;
+  if (q && isSubtype(q.label, STRING)) return isSubtype(literalType(literal.value), q.label);
+  return true;
+}
+
+function validDomainList(expr: Expr, item: Type, scope: Scope): boolean {
+  return members(item).every(type => type.kind !== "literal"
+    || validDomainLiteral(expr, { kind: "literal", value: type.value, span: expr.span }, scope));
+}
+
+export interface EvalScope {
+  input: unknown;
+  answer?: unknown;
+  questions?: Readonly<Record<string, { label: unknown }>>;
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return a === b || (typeof a === "object" && typeof b === "object" && canonical(a) === canonical(b));
+}
+
+export function evaluate(expr: Expr, scope: EvalScope): unknown {
+  const value = (e: Expr) => evaluate(e, scope);
+  switch (expr.kind) {
+    case "literal": return expr.value;
+    case "name":
+      return expr.name === "input" ? scope.input : expr.name === "answer" ? scope.answer
+        : scope.questions && Object.hasOwn(scope.questions, expr.name) ? scope.questions[expr.name].label : null;
+    case "field": {
+      const base = expr.base;
+      const parent = base.kind === "name" && scope.questions && Object.hasOwn(scope.questions, base.name)
+        ? scope.questions[base.name] : value(base);
+      return get(parent, expr.name) ?? null;
+    }
+    case "record": return Object.fromEntries(expr.fields.map(field => [field.name, value(field.value)]));
+    case "array": return expr.items.map(value);
+    case "not": return value(expr.operand) === false;
+    case "call": {
+      const [a, b] = expr.args.map(value);
+      switch (expr.name) {
+        case "lower": return (a as string).toLowerCase();
+        case "len": return (a as string | unknown[]).length;
+        case "starts_with": return (a as string).startsWith(b as string);
+        case "ends_with": return (a as string).endsWith(b as string);
+        case "contains": return (a as string).includes(b as string);
+        case "any_in": {
+          const set = new Set((b as unknown[]).map(canonical));
+          return (a as unknown[]).some(item => set.has(canonical(item)));
+        }
+      }
+      break;
+    }
+    case "binary": {
+      const a = value(expr.left);
+      if (expr.op === "??") return a ?? value(expr.right);
+      if (expr.op === "and") return a === true && value(expr.right) === true;
+      if (expr.op === "or") return a === true || value(expr.right) === true;
+      const b = value(expr.right);
+      switch (expr.op) {
+        case "==": return same(a, b);
+        case "!=": return !same(a, b);
+        case "in": return (b as unknown[]).some(item => same(a, item));
+        case "not in": return !(b as unknown[]).some(item => same(a, item));
+        case "<": return (a as number) < (b as number);
+        case "<=": return (a as number) <= (b as number);
+        case ">": return (a as number) > (b as number);
+        case ">=": return (a as number) >= (b as number);
+      }
+    }
+  }
+  throw new Error("Invalid compiled expression");
+}

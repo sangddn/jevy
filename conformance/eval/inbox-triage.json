@@ -1,0 +1,897 @@
+{
+  "description": "Runs of examples/inbox-triage.jevy",
+  "source": "flow InboxTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput { lane: \"interrupt\" | \"digest\" | \"archive\" | \"review\" }\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return { lane: \"interrupt\" }\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return { lane: \"archive\" }\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> review\n  on error -> review\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return { lane: \"interrupt\" }\n    when action_needed or reply_expected or urgency >= 1 -> return { lane: \"digest\" }\n    else -> return { lane: \"archive\" }\n  }\n}\n\nleaf review { return { lane: \"review\" } }\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "public fixture",
+      "input": {
+        "sender": "riley@example.test",
+        "vip_sender": false,
+        "automated": false,
+        "recipient_is_direct": true,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "responses": {
+        "classify_message": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-classify_message",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "urgency": {
+              "type": "score",
+              "probabilities": {
+                "0": 0.01,
+                "1": 0.04,
+                "2": 0.95
+              }
+            },
+            "action_needed": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "reply_expected": {
+              "type": "bool",
+              "p": 0.91
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "interrupt"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": false
+                },
+                {
+                  "text": "when input.automated and starts_with(lower(input.sender), \"no-reply@\") and not input.recipient_is_direct",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "classify_message"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-classify_message",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "classify_message",
+              "model": "mock",
+              "answers": {
+                "urgency": {
+                  "p": 0.95,
+                  "margin": 0.9099999999999999,
+                  "entropy": 0.3224933618603243,
+                  "probabilities": {
+                    "0": 0.01,
+                    "1": 0.04,
+                    "2": 0.95
+                  },
+                  "label": 2,
+                  "level": 2,
+                  "expected": 1.94,
+                  "confidence": 0.91,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "action_needed": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "reply_expected": {
+                  "label": true,
+                  "p": 0.91,
+                  "confidence": 0.8200000000000001,
+                  "margin": 0.8200000000000001,
+                  "entropy": 0.4364698170641028,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "subject",
+                  "expression": "input.subject"
+                },
+                {
+                  "name": "excerpt",
+                  "expression": "input.excerpt"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when urgency.expected >= 1.6 and (action_needed or reply_expected)",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "classify_message:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "classify_message",
+              "output": {
+                "lane": "interrupt"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "public fixture with projected state",
+      "input": {
+        "sender": "riley@example.test",
+        "vip_sender": false,
+        "automated": false,
+        "recipient_is_direct": true,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "options": {
+        "includeState": true
+      },
+      "responses": {
+        "classify_message": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-classify_message",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "urgency": {
+              "type": "score",
+              "probabilities": {
+                "0": 0.01,
+                "1": 0.04,
+                "2": 0.95
+              }
+            },
+            "action_needed": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "reply_expected": {
+              "type": "bool",
+              "p": 0.91
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "interrupt"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": false
+                },
+                {
+                  "text": "when input.automated and starts_with(lower(input.sender), \"no-reply@\") and not input.recipient_is_direct",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "classify_message"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-classify_message",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "classify_message",
+              "model": "mock",
+              "answers": {
+                "urgency": {
+                  "p": 0.95,
+                  "margin": 0.9099999999999999,
+                  "entropy": 0.3224933618603243,
+                  "probabilities": {
+                    "0": 0.01,
+                    "1": 0.04,
+                    "2": 0.95
+                  },
+                  "label": 2,
+                  "level": 2,
+                  "expected": 1.94,
+                  "confidence": 0.91,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "action_needed": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "reply_expected": {
+                  "label": true,
+                  "p": 0.91,
+                  "confidence": 0.8200000000000001,
+                  "margin": 0.8200000000000001,
+                  "entropy": 0.4364698170641028,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "subject",
+                  "expression": "input.subject",
+                  "value": "Need the signed delivery receipt in 20 minutes"
+                },
+                {
+                  "name": "excerpt",
+                  "expression": "input.excerpt",
+                  "value": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when urgency.expected >= 1.6 and (action_needed or reply_expected)",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "classify_message:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "classify_message",
+              "output": {
+                "lane": "interrupt"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "direct VIP bypasses the model",
+      "input": {
+        "sender": "riley@example.test",
+        "vip_sender": true,
+        "automated": false,
+        "recipient_is_direct": true,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "lane": "interrupt"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": true
+                }
+              ],
+              "next": "inbox_rules:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "inbox_rules",
+              "output": {
+                "lane": "interrupt"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "automated broadcast bypasses the model",
+      "input": {
+        "sender": "NO-REPLY@example.test",
+        "vip_sender": false,
+        "automated": true,
+        "recipient_is_direct": false,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "responses": {},
+      "expected": {
+        "output": {
+          "lane": "archive"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": 1,
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": false
+                },
+                {
+                  "text": "when input.automated and starts_with(lower(input.sender), \"no-reply@\") and not input.recipient_is_direct",
+                  "taken": true
+                }
+              ],
+              "next": "inbox_rules:return:when 2"
+            },
+            {
+              "kind": "return",
+              "nodeId": "inbox_rules",
+              "output": {
+                "lane": "archive"
+              }
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "routine action",
+      "input": {
+        "sender": "riley@example.test",
+        "vip_sender": false,
+        "automated": false,
+        "recipient_is_direct": true,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "responses": {
+        "classify_message": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-classify_message",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "urgency": {
+              "type": "score",
+              "probabilities": {
+                "0": 0.9,
+                "1": 0.09,
+                "2": 0.01
+              }
+            },
+            "action_needed": {
+              "type": "bool",
+              "p": 0.9
+            },
+            "reply_expected": {
+              "type": "bool",
+              "p": 0.04
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "digest"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": false
+                },
+                {
+                  "text": "when input.automated and starts_with(lower(input.sender), \"no-reply@\") and not input.recipient_is_direct",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "classify_message"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-classify_message",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "classify_message",
+              "model": "mock",
+              "answers": {
+                "urgency": {
+                  "p": 0.9,
+                  "margin": 0.81,
+                  "entropy": 0.5158951529482092,
+                  "probabilities": {
+                    "0": 0.9,
+                    "1": 0.09,
+                    "2": 0.01
+                  },
+                  "label": 0,
+                  "level": 0,
+                  "expected": 0.11,
+                  "confidence": 0.835,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "action_needed": {
+                  "label": true,
+                  "p": 0.9,
+                  "confidence": 0.8,
+                  "margin": 0.8,
+                  "entropy": 0.4689955935892811,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "reply_expected": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "subject",
+                  "expression": "input.subject"
+                },
+                {
+                  "name": "excerpt",
+                  "expression": "input.excerpt"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when urgency.expected >= 1.6 and (action_needed or reply_expected)",
+                  "taken": false
+                },
+                {
+                  "text": "when action_needed or reply_expected or urgency >= 1",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 2",
+              "next": "classify_message:return:when 2"
+            },
+            {
+              "kind": "return",
+              "nodeId": "classify_message",
+              "output": {
+                "lane": "digest"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "no time pressure or action",
+      "input": {
+        "sender": "riley@example.test",
+        "vip_sender": false,
+        "automated": false,
+        "recipient_is_direct": true,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "responses": {
+        "classify_message": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-classify_message",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "urgency": {
+              "type": "score",
+              "probabilities": {
+                "0": 0.9,
+                "1": 0.09,
+                "2": 0.01
+              }
+            },
+            "action_needed": {
+              "type": "bool",
+              "p": 0.1
+            },
+            "reply_expected": {
+              "type": "bool",
+              "p": 0.04
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "archive"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": false
+                },
+                {
+                  "text": "when input.automated and starts_with(lower(input.sender), \"no-reply@\") and not input.recipient_is_direct",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "classify_message"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-classify_message",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "classify_message",
+              "model": "mock",
+              "answers": {
+                "urgency": {
+                  "p": 0.9,
+                  "margin": 0.81,
+                  "entropy": 0.5158951529482092,
+                  "probabilities": {
+                    "0": 0.9,
+                    "1": 0.09,
+                    "2": 0.01
+                  },
+                  "label": 0,
+                  "level": 0,
+                  "expected": 0.11,
+                  "confidence": 0.835,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "action_needed": {
+                  "label": false,
+                  "p": 0.1,
+                  "confidence": 0.8,
+                  "margin": 0.8,
+                  "entropy": 0.4689955935892812,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "reply_expected": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "subject",
+                  "expression": "input.subject"
+                },
+                {
+                  "name": "excerpt",
+                  "expression": "input.excerpt"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when urgency.expected >= 1.6 and (action_needed or reply_expected)",
+                  "taken": false
+                },
+                {
+                  "text": "when action_needed or reply_expected or urgency >= 1",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "else",
+              "next": "classify_message:return:else"
+            },
+            {
+              "kind": "return",
+              "nodeId": "classify_message",
+              "output": {
+                "lane": "archive"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "ambiguous urgency",
+      "input": {
+        "sender": "riley@example.test",
+        "vip_sender": false,
+        "automated": false,
+        "recipient_is_direct": true,
+        "subject": "Need the signed delivery receipt in 20 minutes",
+        "excerpt": "The courier is waiting at the loading dock. Could you send the signed receipt now so they can leave?"
+      },
+      "responses": {
+        "classify_message": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-classify_message",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "urgency": {
+              "type": "score",
+              "probabilities": {
+                "0": 0.05,
+                "1": 0.49,
+                "2": 0.46
+              }
+            },
+            "action_needed": {
+              "type": "bool",
+              "p": 0.95
+            },
+            "reply_expected": {
+              "type": "bool",
+              "p": 0.04
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": {
+          "lane": "review"
+        },
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "inbox_rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.vip_sender and input.recipient_is_direct and not input.automated",
+                  "taken": false
+                },
+                {
+                  "text": "when input.automated and starts_with(lower(input.sender), \"no-reply@\") and not input.recipient_is_direct",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "classify_message"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-classify_message",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "classify_message",
+              "model": "mock",
+              "answers": {
+                "urgency": {
+                  "p": 0.49,
+                  "margin": 0.02999999999999997,
+                  "entropy": 1.2357134616276786,
+                  "probabilities": {
+                    "0": 0.05,
+                    "1": 0.49,
+                    "2": 0.46
+                  },
+                  "label": 1,
+                  "level": 1,
+                  "expected": 1.4100000000000001,
+                  "confidence": 0.235,
+                  "confident": false,
+                  "defaulted": false
+                },
+                "action_needed": {
+                  "label": true,
+                  "p": 0.95,
+                  "confidence": 0.8999999999999999,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.2863969571159563,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "reply_expected": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "subject",
+                  "expression": "input.subject"
+                },
+                {
+                  "name": "excerpt",
+                  "expression": "input.excerpt"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "review"
+            },
+            {
+              "kind": "return",
+              "nodeId": "review",
+              "output": {
+                "lane": "review"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "InboxTriage",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}
