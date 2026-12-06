@@ -19,7 +19,8 @@ export interface RenderOptions {
 const C = {
   canvas: "#F7F6F3", card: "#FFFFFF", hair: "rgba(17,17,24,0.09)", hairSoft: "rgba(17,17,24,0.06)",
   ink: "#18181B", ink2: "#3F3F46", muted: "#71717A", faint: "#A1A1AA", action: "#52525B",
-  track: "#ECECE8", bar: "#B8BCC6", accent: "#D6286E", wash: "rgba(214,40,110,0.07)", hotKw: "#96627A",
+  track: "#ECECE8", bar: "#B8BCC6", accent: "#D6286E", wash: "rgba(17,17,24,0.045)", hotKw: "#5B6070",
+  model: "#3B5BDB", modelInk: "#2F4BBF", path: "#27272A", fired: "#27272A", err: "#C2410C",
   local: "#F1F0EC", localLine: "rgba(17,17,24,0.22)", slate: "#6B6E7A", num: "#4338CA", off: "rgba(17,17,24,0.2)",
 };
 const SANS = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
@@ -389,7 +390,7 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
     if (hot >= 0) add(rect(b.x + 1, top + 1, b.w - 2, b.y + b.h - top - 2, { fill: C.wash, rx: 0, cls: "jv-hot" }));
     lines.forEach((runs, i) => {
       const y = top + 24.5 + i * 18;
-      add(line(b.x + 20.5, y - 10.5, b.x + 20.5, y + 1.5, hot === i ? C.accent : "rgba(17,17,24,0.4)"));
+      add(line(b.x + 20.5, y - 10.5, b.x + 20.5, y + 1.5, hot === i ? C.fired : "rgba(17,17,24,0.4)"));
       add(text(b.x + 29, y, clipRuns(runs, b.w - 49, 11.5), { mono: true, size: 11.5, weight: 450, fill: C.muted }));
     });
   };
@@ -506,11 +507,11 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
       const h = HEAD + 26 + ask.length * 19 + (out.length ? 14 + out.length * 18 : 0) + 18;
       return { h, draw(b) {
         cardBox(b, dim);
-        header(b, `escalate ${g.node.name}`, errorCode ? `error · ${errorCode}` : meta, errorCode ? C.accent : C.faint);
+        header(b, `escalate ${g.node.name}`, errorCode ? `error · ${errorCode}` : meta, errorCode ? C.err : C.faint);
         let y = b.y + HEAD + 30;
         for (const l of ask) { add(text(b.x + x0, y, l, { size: 13, fill: C.ink2 })); y += 19; }
         y += 10;
-        for (const l of out) { add(text(b.x + x0, y, l, { mono: true, size: 12.5, fill: C.accent, weight: 600 })); y += 18; }
+        for (const l of out) { add(text(b.x + x0, y, l, { mono: true, size: 12.5, fill: C.model, weight: 600 })); y += 18; }
         if (dim) add("</g>");
         anchors.judges.set(g.node.name, b);
       } };
@@ -545,10 +546,10 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
       }
       const low = !answer.confident;
       const valueStyle = (on: boolean): TextOptions => ({ mono: true, size: 14, weight: on ? 650 : 450,
-        fill: on ? C.accent : low ? C.faint : C.muted, italic: low && !on });
+        fill: on ? C.model : low ? C.faint : C.muted, italic: low && !on });
       const bar = (y: number, x: number, width: number, p: number, on: boolean, ticks: number[] = []) => {
         add(rect(x, y, width, 6, { rx: 3, fill: C.track }));
-        add(rect(x, y, Math.max(6, width * p), 6, { rx: 3, fill: on ? C.accent : C.bar, cls: on ? "jv-bar" : undefined }));
+        add(rect(x, y, Math.max(6, width * p), 6, { rx: 3, fill: on ? C.model : C.bar, cls: on ? "jv-bar" : undefined }));
         for (const t of ticks) {
           const tx = x + width * t;
           const under = width * p >= width * t;
@@ -582,7 +583,7 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
           const ky = y + 24 + i * 21;
           const on = k === winner;
           add(text(b.x + x0, ky, clip(k, labelW, s => monoWidth(s, 12)), { mono: true, size: 12, fill: on ? C.ink2 : C.muted, weight: on ? 550 : 400 }));
-          add(text(b.x + b.w - 20, ky, probs[k].toFixed(2), { mono: true, size: 12, fill: on && isHot ? C.accent : C.muted, anchor: "end", weight: on ? 600 : 400 }));
+          add(text(b.x + b.w - 20, ky, probs[k].toFixed(2), { mono: true, size: 12, fill: on && isHot ? C.model : C.muted, anchor: "end", weight: on ? 600 : 400 }));
           const bx = b.x + x0 + labelW + 10, bw = b.x + b.w - 20 - 40 - bx;
           bar(ky - 7, bx, bw, probs[k], on && isHot);
         });
@@ -602,7 +603,7 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
       h: HEAD + 8 + natural + 8 + footH,
       draw(b) {
         cardBox(b, dim);
-        header(b, `judge ${node.name}`, errorCode ? `error · ${errorCode}` : meta, errorCode ? C.accent : C.faint);
+        header(b, `judge ${node.name}`, errorCode ? `error · ${errorCode}` : meta, errorCode ? C.err : C.faint);
         // Spread rows like the hero, but never so far apart that they stop reading as one list.
         const spare = Math.max(0, b.h - (HEAD + 16 + natural + footH));
         const extra = Math.min(spare / Math.max(1, rows.length), 44);
@@ -644,8 +645,8 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
     const special = g.specials.find(s => s.edge === g.fired);
     const footRuns: Run[][] = [];
     if (g.specials.length) {
-      const parts = g.specials.map(s => [[s.code + " ", { fill: s === special ? C.accent : C.muted, weight: s === special ? 600 : 450 }],
-        [`→ ${s.dest.label}`, { fill: s === special ? C.accent : C.ink2, weight: s === special ? 650 : 450 }]] as Run[]);
+      const parts = g.specials.map(s => [[s.code + " ", { fill: s === special ? C.ink : C.muted, weight: s === special ? 600 : 450 }],
+        [`→ ${s.dest.label}`, { fill: s === special ? C.ink : C.ink2, weight: s === special ? 650 : 450 }]] as Run[]);
       const width = g.specials.reduce((a, s) => a + monoWidth(`${s.code} → ${s.dest.label}`, 11.5), 0) + 28 * (g.specials.length - 1);
       if (width <= w - 49) footRuns.push(parts.flatMap((p, i) => i ? [["    "] as Run, ...p] : p));
       else footRuns.push(...parts);
@@ -676,12 +677,15 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
           const ys = Array.from({ length: count }, (_, j) => mid - (count - 1) * lead / 2 + j * lead + capMid);
           if (it.hot) {
             hotY = mid;
-            add(rect(b.x + 8, top + 2, b.w - 16, it.h - 4, { rx: 8, fill: C.wash, cls: "jv-hot" }));
-            add(rect(b.x + 8, top + 2, 3, it.h - 4, { rx: 1.5, fill: C.accent, cls: "jv-hot" }));
+            // A neutral wash, square on the left where a straight 3px ink bar marks the rule that fired.
+            const wx = b.x + 8, wy = top + 2, ww = b.w - 16, wh = it.h - 4, wr = 8;
+            add(`<path d="M${n(wx)} ${n(wy)}H${n(wx + ww - wr)}Q${n(wx + ww)} ${n(wy)} ${n(wx + ww)} ${n(wy + wr)}` +
+              `V${n(wy + wh - wr)}Q${n(wx + ww)} ${n(wy + wh)} ${n(wx + ww - wr)} ${n(wy + wh)}H${n(wx)}Z" fill="${C.wash}" class="jv-hot"/>`);
+            add(rect(wx, wy, 3, wh, { fill: C.fired, cls: "jv-hot" }));
           } else if (i > 0 && !rows[i - 1].hot) {
             add(line(xN, top + 0.5, r, top + 0.5, C.hairSoft));
           }
-          add(text(xN, ys[0], it.row.num, { mono: true, size, weight: it.hot ? 650 : 450, fill: it.hot ? C.accent : C.faint }));
+          add(text(xN, ys[0], it.row.num, { mono: true, size, weight: it.hot ? 650 : 450, fill: it.hot ? C.ink : C.faint }));
           const indent = it.row.code.startsWith("when ") ? 5 * cw : 0;
           it.lines.forEach((toks, j) => add(text(xC + (j ? indent : 0), ys[j], codeRuns(toks, it.hot), { mono: true, size })));
           const ay = it.side ? (count === 1 ? ys[0] : mid + capMid) : ys[count - 1];
@@ -690,9 +694,9 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
             const final = g.final && it.row.dest.exit;
             const pw = Math.min(pillW(it.row.dest), it.aw), ph = 26, py = ay - capMid;
             add(`<g class="jv-pill">` + rect(r - pw, py - ph / 2, pw, ph, final
-              ? { rx: 6, fill: C.accent, filter: "pill" } : { rx: 6, fill: C.card, stroke: C.accent, sw: 1.25 }));
+              ? { rx: 6, fill: C.accent } : { rx: 6, fill: C.card, stroke: "rgba(59,91,219,0.4)", sw: 1.25 }));
             add(text(r - pw / 2, py + 13 * 0.73 / 2, clip(label, pw - 18, s => monoWidth(s, 13)),
-              { mono: true, size: 13, weight: 600, fill: final ? "#FFFFFF" : C.accent, anchor: "middle" }) + "</g>");
+              { mono: true, size: 13, weight: 600, fill: final ? "#FFFFFF" : C.modelInk, anchor: "middle" }) + "</g>");
           } else {
             add(text(r, ay, [["→ ", { fill: C.faint }], [clip(it.row.dest.label, it.aw - 2 * cw, s => monoWidth(s, size))]],
               { mono: true, size, weight: 450, fill: C.action, anchor: "end" }));
@@ -727,7 +731,7 @@ export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): 
   const rules = view.groups;
   const calls = view.models;
   const called = (g: Group) => !view.traced || (g.step !== undefined && g.step.kind !== "guard" && g.step.attempted);
-  const signal = (on: boolean) => on ? C.accent : C.off;
+  const signal = (on: boolean) => on ? C.path : C.off;
 
   const eyebrow = (x: number, y: number, num: string, label: string) =>
     add(text(x + 1, y, [[num, { mono: true, fill: C.faint, weight: 500, size: 11 }], ["  "], [label]],
@@ -764,7 +768,7 @@ export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): 
     if (MO) place(colMo, MO, colMo.length - 1);
     place(colRu, RU, colRu.length - 1);
 
-    // Connectors: the signal path in rose, the local bypass in slate.
+    // Connectors: the signal path in ink, the local bypass in slate.
     const elbow = (x1: number, y1: number, x2: number, y2: number, color: string) => {
       const mx = (x1 + x2) / 2, rr = Math.min(8, Math.abs(y2 - y1) / 2);
       const d = Math.abs(y2 - y1) < 1 ? `M${n(x1)} ${n(y1)} H${n(x2 - 5)}`
@@ -836,7 +840,6 @@ export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): 
 <radialGradient id="jv-fade" cx="50%" cy="48%" r="62%"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
 <mask id="jv-mask"><rect width="${W}" height="${n(H)}" fill="url(#jv-fade)"/></mask>
 <filter id="jv-lift" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0F172A" flood-opacity="0.04"/><feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#0F172A" flood-opacity="0.055"/></filter>
-<filter id="jv-pill" x="-20%" y="-40%" width="140%" height="200%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#D6286E" flood-opacity="0.28"/></filter>
 </defs>
 <rect width="${W}" height="${n(H)}" fill="${C.canvas}"/>
 <rect width="${W}" height="${n(H)}" fill="url(#jv-grid)" mask="url(#jv-mask)"/>

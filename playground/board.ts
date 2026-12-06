@@ -1013,7 +1013,7 @@ export function createBoard(root: HTMLElement) {
       const r = node.getBoundingClientRect();
       return { l: r.left - base.left, r: r.right - base.left, t: r.top - base.top, b: r.bottom - base.top, w: r.width, h: r.height };
     };
-    const ON = "var(--accent)", OFF = "var(--link-off)", SLATE = "var(--slate)";
+    const ON = "var(--path)", OFF = "var(--link-off)", SLATE = "var(--slate)";
     const out: string[] = [];
     const n = (v: number) => Math.round(v * 10) / 10;
     // Signal flow: each active connector carries a luminous pulse, staggered input → model → rules → exit.

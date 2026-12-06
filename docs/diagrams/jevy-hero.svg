@@ -14,7 +14,6 @@ text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga
 <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0F172A" flood-opacity="0.04"/>
 <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#0F172A" flood-opacity="0.055"/>
 </filter>
-<filter id="pill" x="-20%" y="-40%" width="140%" height="200%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#D6286E" flood-opacity="0.28"/></filter>
 </defs>
 <rect width="1200" height="675" fill="#F7F6F3"/>
 <rect width="1200" height="675" fill="url(#grid)" mask="url(#gridMask)"/>
@@ -23,8 +22,8 @@ text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga
 <text x="68" y="160" font-family="JMono" font-size="11.5" font-weight="500" fill="#71717A">input.alert</text>
 <text x="276" y="160" font-family="JMono" font-size="11.5" font-weight="400" fill="#A1A1AA" text-anchor="end">string</text>
 <line x1="49" y1="178.5" x2="295" y2="178.5" stroke="rgba(17,17,24,0.06)" stroke-width="1"/>
-<rect x="64" y="295" width="168" height="24" rx="4" fill="rgba(214,40,110,0.08)"/>
-<rect x="64" y="324" width="108" height="24" rx="4" fill="rgba(214,40,110,0.08)"/>
+<rect x="64" y="295" width="168" height="24" rx="4" fill="rgba(59,91,219,0.075)"/>
+<rect x="64" y="324" width="108" height="24" rx="4" fill="rgba(59,91,219,0.075)"/>
 <text x="60.95705" y="225" font-family="JInter" font-size="18.5" font-weight="460" fill="#18181B">“checkout-api p99</text>
 <text x="68" y="254" font-family="JInter" font-size="18.5" font-weight="460" fill="#18181B">4.8s, 5xx 12%</text>
 <text x="68" y="283" font-family="JInter" font-size="18.5" font-weight="460" fill="#18181B">since 03:09.</text>
@@ -45,9 +44,9 @@ text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga
 <text x="596" y="160" font-family="JMono" font-size="11.5" font-weight="400" fill="#A1A1AA" text-anchor="end">1 call</text>
 <line x1="349" y1="178.5" x2="615" y2="178.5" stroke="rgba(17,17,24,0.06)" stroke-width="1"/>
 <text x="368" y="212" font-family="JMono" font-size="14" font-weight="600" fill="#18181B">customers_hit</text>
-<text x="596" y="212" font-family="JMono" font-size="14" font-weight="650" fill="#D6286E" text-anchor="end">0.97</text>
+<text x="596" y="212" font-family="JMono" font-size="14" font-weight="650" fill="#3B5BDB" text-anchor="end">0.97</text>
 <rect x="368" y="225" width="228" height="6" rx="3" fill="#ECECE8"/>
-<rect x="368" y="225" width="221.2" height="6" rx="3" fill="#D6286E"/>
+<rect x="368" y="225" width="221.2" height="6" rx="3" fill="#3B5BDB"/>
 <line x1="504.79999999999995" y1="222" x2="504.79999999999995" y2="234" stroke="rgba(255,255,255,0.85)" stroke-width="1"/>
 <line x1="504.79999999999995" y1="222" x2="504.79999999999995" y2="225" stroke="rgba(17,17,24,0.28)" stroke-width="1"/><line x1="504.79999999999995" y1="231" x2="504.79999999999995" y2="234" stroke="rgba(17,17,24,0.28)" stroke-width="1"/>
 <text x="368" y="286.5" font-family="JMono" font-size="14" font-weight="450" fill="#3F3F46">data_loss</text>
@@ -80,12 +79,12 @@ text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga
 <text x="692" y="265.475" font-family="JMono" font-size="15" font-weight="450" fill="#A1A1AA">2</text>
 <text x="718" y="265.475" font-family="JMono" font-size="15" font-weight="400" fill="#18181B"><tspan fill="#A1A1AA" font-weight="450">when</tspan> <tspan fill="#3F3F46" font-weight="450">data_loss</tspan></text>
 <text x="1130" y="265.475" font-family="JMono" font-size="15" font-weight="450" fill="#52525B" text-anchor="end"><tspan fill="#A1A1AA">→ </tspan>page_oncall</text>
-<rect x="676" y="283" width="468" height="66" rx="8" fill="rgba(214,40,110,0.07)"/>
-<rect x="676" y="283" width="3" height="66" rx="1.5" fill="#D6286E"/>
-<text x="692" y="309.975" font-family="JMono" font-size="15" font-weight="650" fill="#D6286E">3</text>
-<text x="718" y="309.975" font-family="JMono" font-size="15" font-weight="400" fill="#18181B"><tspan fill="#96627A" font-weight="450">when</tspan> <tspan fill="#18181B" font-weight="600">customers_hit</tspan> <tspan fill="#96627A" font-weight="450">and</tspan></text>
+<path d="M676 283H1136Q1144 283 1144 291V341Q1144 349 1136 349H676Z" fill="rgba(17,17,24,0.045)"/>
+<rect x="676" y="283" width="3" height="66" rx="0" fill="#27272A"/>
+<text x="692" y="309.975" font-family="JMono" font-size="15" font-weight="650" fill="#18181B">3</text>
+<text x="718" y="309.975" font-family="JMono" font-size="15" font-weight="400" fill="#18181B"><tspan fill="#5B6070" font-weight="450">when</tspan> <tspan fill="#18181B" font-weight="600">customers_hit</tspan> <tspan fill="#5B6070" font-weight="450">and</tspan></text>
 <text x="763" y="332.975" font-family="JMono" font-size="15" font-weight="400" fill="#18181B"><tspan fill="#18181B" font-weight="600">deploy_age_min</tspan> <tspan fill="#71717A" font-weight="450">&lt;=</tspan> <tspan fill="#4338CA" font-weight="600">30</tspan></text>
-<rect x="1022.2" y="303" width="107.8" height="26" rx="6" fill="#D6286E" filter="url(#pill)"/>
+<rect x="1022.2" y="303" width="107.8" height="26" rx="6" fill="#D6286E"/>
 <text x="1076.1" y="320.745" font-family="JMono" font-size="13" font-weight="600" fill="#FFFFFF" text-anchor="middle">→ roll_back</text>
 <text x="692" y="375.975" font-family="JMono" font-size="15" font-weight="450" fill="#A1A1AA">4</text>
 <text x="718" y="375.975" font-family="JMono" font-size="15" font-weight="400" fill="#18181B"><tspan fill="#A1A1AA" font-weight="450">when</tspan> <tspan fill="#3F3F46" font-weight="450">customers_hit</tspan> <tspan fill="#A1A1AA" font-weight="450">and</tspan></text>
@@ -99,8 +98,8 @@ text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga
 <text x="692" y="481.475" font-family="JMono" font-size="15" font-weight="450" fill="#A1A1AA">6</text>
 <text x="718" y="481.475" font-family="JMono" font-size="15" font-weight="400" fill="#18181B"><tspan fill="#A1A1AA" font-weight="450">else</tspan></text>
 <text x="1130" y="481.475" font-family="JMono" font-size="15" font-weight="450" fill="#52525B" text-anchor="end"><tspan fill="#A1A1AA">→ </tspan>ticket</text>
-<path d="M296 276 H340" stroke="#D6286E" stroke-width="1.75" stroke-linecap="round" fill="none"/><circle cx="296" cy="276" r="3" fill="#D6286E" stroke="#F7F6F3" stroke-width="2"/><path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="#D6286E" stroke="#D6286E" stroke-width="0.75" stroke-linejoin="round" transform="translate(345 276) rotate(0)"/>
-<path d="M616 316 H660" stroke="#D6286E" stroke-width="1.75" stroke-linecap="round" fill="none"/><circle cx="616" cy="316" r="3" fill="#D6286E" stroke="#F7F6F3" stroke-width="2"/><path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="#D6286E" stroke="#D6286E" stroke-width="0.75" stroke-linejoin="round" transform="translate(665 316) rotate(0)"/>
+<path d="M296 276 H340" stroke="#27272A" stroke-width="1.75" stroke-linecap="round" fill="none"/><circle cx="296" cy="276" r="3" fill="#27272A" stroke="#F7F6F3" stroke-width="2"/><path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="#27272A" stroke="#27272A" stroke-width="0.75" stroke-linejoin="round" transform="translate(345 276) rotate(0)"/>
+<path d="M616 316 H660" stroke="#27272A" stroke-width="1.75" stroke-linecap="round" fill="none"/><circle cx="616" cy="316" r="3" fill="#27272A" stroke="#F7F6F3" stroke-width="2"/><path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="#27272A" stroke="#27272A" stroke-width="0.75" stroke-linejoin="round" transform="translate(665 316) rotate(0)"/>
 <path d="M172 520 V556 Q172 566 182 566 H778 Q788 566 788 556 V525" fill="none" stroke="#6B6E7A" stroke-width="1.75" stroke-dasharray="5 5" stroke-linecap="butt"/>
 <circle cx="172" cy="516" r="3" fill="#6B6E7A" stroke="#F7F6F3" stroke-width="2"/>
 <path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="#6B6E7A" stroke="#6B6E7A" stroke-width="0.75" stroke-linejoin="round" transform="translate(788 520) rotate(-90)"/>

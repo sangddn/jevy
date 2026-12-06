@@ -16,7 +16,8 @@ const W = 1200, H = 675;
 const C = {
   canvas: "#F7F6F3", card: "#FFFFFF", hair: "rgba(17,17,24,0.09)", hairSoft: "rgba(17,17,24,0.06)",
   ink: "#18181B", ink2: "#3F3F46", muted: "#71717A", faint: "#A1A1AA",
-  track: "#ECECE8", bar: "#B8BCC6", accent: "#D6286E", wash: "rgba(214,40,110,0.07)",
+  track: "#ECECE8", bar: "#B8BCC6", accent: "#D6286E", wash: "rgba(17,17,24,0.045)",
+  model: "#3B5BDB", modelSoft: "rgba(59,91,219,0.075)", path: "#27272A", fired: "#27272A",
   local: "#F1F0EC", localLine: "rgba(17,17,24,0.22)", slate: "#6B6E7A", num: "#4338CA",
 };
 const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -80,8 +81,8 @@ const eyebrow = (p, n, s) => add(text(p.x + 1, 112, [[n, { mono: true, fill: C.f
   const x = IN.x + 20, size = 18.5, step = 29, y0 = HR + 47;
   const hang = 0.3807 * size; // hanging punctuation: the opening quote sits in the margin
   // Gentle evidence mark under the phrase the model leans on for customers_hit (widths measured from Inter at 18.5px).
-  add(rect(x - 4, y0 + 3 * step - 17, 168, 24, { rx: 4, fill: "rgba(214,40,110,0.08)" }));
-  add(rect(x - 4, y0 + 4 * step - 17, 108, 24, { rx: 4, fill: "rgba(214,40,110,0.08)" }));
+  add(rect(x - 4, y0 + 3 * step - 17, 168, 24, { rx: 4, fill: C.modelSoft }));
+  add(rect(x - 4, y0 + 4 * step - 17, 108, 24, { rx: 4, fill: C.modelSoft }));
   ["“checkout-api p99", "4.8s, 5xx 12%", "since 03:09.", "EU card payments", "timing out.”"].forEach((s, i) =>
     add(text(i === 0 ? x - hang : x, y0 + i * step, s, { size, weight: 460, fill: C.ink })));
 }
@@ -111,9 +112,9 @@ const eyebrow = (p, n, s) => add(text(p.x + 1, 112, [[n, { mono: true, fill: C.f
   [["customers_hit", 0.97], ["data_loss", 0.04], ["flapping", 0.03], ["security", 0.02]].forEach(([name, p], i) => {
     const top = HR + i * pitch, y = top + 34, ty = y + 13, hot = i === 0;
     add(text(x, y, name, { mono: true, size: 14, weight: hot ? 600 : 450, fill: hot ? C.ink : C.ink2 }));
-    add(text(r, y, p.toFixed(2), { mono: true, size: 14, weight: hot ? 650 : 450, fill: hot ? C.accent : C.muted, anchor: "end" }));
+    add(text(r, y, p.toFixed(2), { mono: true, size: 14, weight: hot ? 650 : 450, fill: hot ? C.model : C.muted, anchor: "end" }));
     add(rect(x, ty, w, 6, { rx: 3, fill: C.track }));
-    add(rect(x, ty, Math.max(6, +(w * p).toFixed(1)), 6, { rx: 3, fill: hot ? C.accent : C.bar }));
+    add(rect(x, ty, Math.max(6, +(w * p).toFixed(1)), 6, { rx: 3, fill: hot ? C.model : C.bar }));
     add(line(tick, ty - 3, tick, ty + 9, { stroke: hot ? "rgba(255,255,255,0.85)" : "rgba(17,17,24,0.28)" }));
     if (hot) add(line(tick, ty - 3, tick, ty, { stroke: "rgba(17,17,24,0.28)" }) + line(tick, ty + 6, tick, ty + 9, { stroke: "rgba(17,17,24,0.28)" }));
   });
@@ -132,7 +133,7 @@ const HOT = {};
   const KW = new Set(["when", "and", "else"]);
   const code = (s, hot) => s.split(/(\s+)/).filter(Boolean).map(t =>
     /^\s+$/.test(t) ? [t] :
-    KW.has(t) ? [t, { fill: hot ? "#96627A" : C.faint, weight: 450 }] :
+    KW.has(t) ? [t, { fill: hot ? "#5B6070" : C.faint, weight: 450 }] :
     /^\d+$/.test(t) ? [t, { fill: C.num, weight: hot ? 600 : 450 }] :
     /^[<=>!]+$/.test(t) ? [t, { fill: C.muted, weight: 450 }] :
     [t, { fill: hot ? C.ink : C.ink2, weight: hot ? 600 : 450 }]);
@@ -153,16 +154,18 @@ const HOT = {};
     const ys = row.lines.length === 1 ? [mid + capMid] : [mid - lead / 2 + capMid, mid + lead / 2 + capMid];
     if (row.hot) {
       Object.assign(HOT, { y: mid });
-      add(rect(RU.x + 8, top + 2, RU.w - 16, row.h - 4, { rx: 8, fill: C.wash }));
-      add(rect(RU.x + 8, top + 2, 3, row.h - 4, { rx: 1.5, fill: C.accent }));
+      // Neutral wash, square on the left where a straight 3px ink bar marks the rule that fired.
+      const wx = RU.x + 8, wy = top + 2, ww = RU.w - 16, wh = row.h - 4, wr = 8;
+      add(`<path d="M${wx} ${wy}H${wx + ww - wr}Q${wx + ww} ${wy} ${wx + ww} ${wy + wr}V${wy + wh - wr}Q${wx + ww} ${wy + wh} ${wx + ww - wr} ${wy + wh}H${wx}Z" fill="${C.wash}"/>`);
+      add(rect(wx, wy, 3, wh, { fill: C.fired }));
     } else if (i > 0 && !rows[i - 1].hot) {
       add(line(xn, top + 0.5, r, top + 0.5, { stroke: C.hairSoft }));
     }
-    add(text(xn, ys[0], String(row.n), { mono: true, size, weight: row.hot ? 650 : 450, fill: row.hot ? C.accent : C.faint }));
+    add(text(xn, ys[0], String(row.n), { mono: true, size, weight: row.hot ? 650 : 450, fill: row.hot ? C.ink : C.faint }));
     row.lines.forEach((s, j) => add(text(j ? cont : cx, ys[j], code(s, row.hot), { mono: true, size })));
     if (row.hot) {
       const pw = 11 * 13 * 0.6 + 22, ph = 26;
-      add(rect(r - pw, mid - ph / 2, pw, ph, { rx: 6, fill: C.accent, filter: "pill" }));
+      add(rect(r - pw, mid - ph / 2, pw, ph, { rx: 6, fill: C.accent }));
       add(text(r - pw / 2, mid + 13 * 0.73 / 2, "→ roll_back", { mono: true, size: 13, weight: 600, fill: "#FFFFFF", anchor: "middle" }));
     } else {
       action(row.lines.length === 1 ? ys[0] : mid + capMid, row.to);
@@ -171,11 +174,11 @@ const HOT = {};
   });
 }
 
-// Connectors: the signal path in vermilion, the local bypass in slate.
+// Connectors: the signal path in ink, the local bypass in slate.
 {
   const sig = (x1, x2, y) =>
-    `<path d="M${x1} ${y} H${x2 - 5}" stroke="${C.accent}" stroke-width="1.75" stroke-linecap="round" fill="none"/>` +
-    dot(x1, y, C.accent) + head(x2, y, "right", C.accent);
+    `<path d="M${x1} ${y} H${x2 - 5}" stroke="${C.path}" stroke-width="1.75" stroke-linecap="round" fill="none"/>` +
+    dot(x1, y, C.path) + head(x2, y, "right", C.path);
   add(sig(IN.x + IN.w, MO.x - 3, Math.round((HR + IN_B) / 2)));
   add(sig(MO.x + MO.w, RU.x - 3, HOT.y));
 
@@ -210,7 +213,6 @@ text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga
 <feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0F172A" flood-opacity="0.04"/>
 <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#0F172A" flood-opacity="0.055"/>
 </filter>
-<filter id="pill" x="-20%" y="-40%" width="140%" height="200%"><feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#D6286E" flood-opacity="0.28"/></filter>
 </defs>
 <rect width="${W}" height="${H}" fill="${C.canvas}"/>
 <rect width="${W}" height="${H}" fill="url(#grid)" mask="url(#gridMask)"/>
