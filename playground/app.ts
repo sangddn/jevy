@@ -427,7 +427,7 @@ export function mount(builtInExamples: Example[]) {
       : provider === "openai" ? openAIAdapter(options) : geminiAdapter(options);
     try {
       const result = await runFlow(state.flow, state.input, { adapter, model, signal: controller.signal });
-      if (!controller.signal.aborted) { state.live = result.trace; adoptAnswers(state, result.trace); persistWorkspace(); }
+      if (!controller.signal.aborted) { state.live = result.trace; adoptAnswers(state, result.trace); persistWorkspace(); board.replay(); }
     } catch (error) {
       if (!controller.signal.aborted) state.liveError = (error as Error).message;
     } finally {

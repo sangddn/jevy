@@ -5,15 +5,22 @@ build-backend = "maturin"
 [project]
 name = "jevy"
 version = "0.2.0"
-description = "Statically checked decision flows. The model reads; your code decides."
-readme = { text = "Python bindings for jevy-core, the sans-IO core of the jevy decision-flow language.", content-type = "text/plain" }
+description = "Statically checked decision flows: explicit rules paired with system-1 decision models."
+readme = { text = "Python bindings for jevy-core, the sans-IO core of the jevy decision-flow language. See https://github.com/sangddn/jevy and https://sangbox.com/jevy.", content-type = "text/plain" }
 license = { text = "MIT" }
+authors = [{ name = "Sang Doan" }]
 requires-python = ">=3.9"
+keywords = ["jevy", "jev", "decision-models", "dsl", "ai", "routing"]
 classifiers = [
   "Programming Language :: Python :: 3",
   "Programming Language :: Rust",
   "License :: OSI Approved :: MIT License",
 ]
+
+[project.urls]
+Homepage = "https://sangbox.com/jevy"
+Repository = "https://github.com/sangddn/jevy"
+Issues = "https://github.com/sangddn/jevy/issues"
 
 [tool.maturin]
 python-source = "python"

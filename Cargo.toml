@@ -7,6 +7,11 @@ version = "0.2.0"
 edition = "2021"
 license = "MIT"
 rust-version = "1.82"
+repository = "https://github.com/sangddn/jevy"
+homepage = "https://sangbox.com/jevy"
+authors = ["Sang Doan"]
+keywords = ["dsl", "ai", "decision", "routing", "workflow"]
+categories = ["compilers", "parsing"]
 description = "Sans-IO core for jevy, a statically checked language for decision flows."
 
 [workspace.dependencies]

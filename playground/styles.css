@@ -20,6 +20,9 @@
   --track: #ECECE8;
   --bar-grey: #B8BCC6;
   --link-off: rgba(17, 17, 24, 0.18);
+  --pulse-core: #FF5C9A;
+  --sheen: rgba(255, 255, 255, 0.85);
+  --row-sheen: rgba(214, 40, 110, 0.14);
   --warn: #8A6A12;
   --err: #C2410C;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
@@ -56,6 +59,9 @@
   --track: #26262F;
   --bar-grey: #585866;
   --link-off: rgba(255, 255, 255, 0.18);
+  --pulse-core: #FFC2DA;
+  --sheen: rgba(255, 255, 255, 0.6);
+  --row-sheen: rgba(240, 67, 135, 0.2);
   --warn: #EAB308;
   --err: #FB923C;
   --lift: 0 0 0 1px var(--hair), 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 24px -8px rgba(0, 0, 0, 0.55);
@@ -282,6 +288,49 @@ button { cursor: pointer; }
 .links { position: absolute; top: 0; left: 0; z-index: 0; pointer-events: none; overflow: visible; }
 .links .bypass { font: 11px var(--mono); fill: var(--slate); }
 
+/* Signal flow: a luminous pulse rides each active connector, input → model → rules, then the exit pill rings.
+   Timing lives in board.ts (PULSE_PERIOD / STEP / TRAVEL); one shared clock keeps redraws seamless. */
+.links .pulse {
+  fill: none; stroke: var(--accent); stroke-linecap: round; opacity: 0; stroke-dashoffset: calc(var(--dash) * 1px);
+  animation: jv-pulse 2600ms linear infinite;
+}
+.links .pulse.glow { stroke-width: 7; filter: blur(2.5px); }
+.links .pulse.core { stroke: var(--pulse-core); stroke-width: 2.6; }
+@keyframes jv-pulse {
+  0% { opacity: 0; stroke-dashoffset: calc(var(--dash) * 1px); animation-timing-function: cubic-bezier(0.45, 0, 0.3, 1); }
+  4% { opacity: 1; }
+  18% { opacity: 1; }
+  21.5% { opacity: 0; stroke-dashoffset: calc(var(--len) * -1px); }
+  100% { opacity: 0; stroke-dashoffset: calc(var(--len) * -1px); }
+}
+.links .march { animation: jv-march 1.1s linear infinite; }
+/* Cards the signal reaches: a brief accent edge as it arrives. */
+.board.signal .card[data-sig]::after {
+  content: ""; position: absolute; inset: -1px; z-index: 3; border-radius: 13px; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 1.5px var(--accent), 0 0 22px -2px var(--accent);
+  animation: jv-glow 2600ms ease-out var(--arrive, 0ms) infinite;
+}
+@keyframes jv-glow {
+  0% { opacity: 0; }
+  5% { opacity: 0.5; }
+  28% { opacity: 0; }
+  100% { opacity: 0; }
+}
+/* …then sweeps across what decided: the hot score bars, then the fired rule. */
+.board.signal .card[data-sig] .q.hot .rail .fill::after,
+.board.signal .card[data-sig] .row.hot::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--sheen), transparent) no-repeat -100% 0 / 45% 100%;
+  animation: jv-sweep 2600ms cubic-bezier(0.4, 0, 0.2, 1) var(--arrive, 0ms) infinite;
+}
+.board.signal .card[data-sig] .row.hot::after { --sheen: var(--row-sheen); }
+@keyframes jv-sweep {
+  0% { background-position: -100% 0; }
+  22% { background-position: 200% 0; }
+  100% { background-position: 200% 0; }
+}
+@keyframes jv-march { to { stroke-dashoffset: -10; } }
+
 .cols { position: relative; z-index: 1; display: flex; flex-direction: column; max-width: 500px; margin: 0 auto; }
 .col { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .drag-handle { cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
@@ -302,6 +351,7 @@ button { cursor: pointer; }
 .vlink path.hd { fill: rgba(17, 17, 24, 0.2); stroke-width: 0.75; stroke-linejoin: round; }
 .vlink.on circle, .vlink.on path.hd { fill: var(--accent); }
 .vlink.on path { stroke: var(--accent); }
+.vlink.on path:not(.hd) { stroke-dasharray: 3 4; animation: jv-march 0.9s linear infinite; }
 
 /* Wide layout */
 .board[data-layout="wide"] { padding: 24px 22px 72px; }
@@ -580,10 +630,26 @@ button { cursor: pointer; }
 .to.pill .arr { opacity: 1; color: var(--accent); }
 .to.pill.final { color: #fff; background: var(--accent); box-shadow: 0 1px 2px rgba(214, 40, 110, 0.32), 0 3px 10px -3px rgba(214, 40, 110, 0.48); }
 .to.pill.final .arr { color: #fff; opacity: 0.9; }
-.row.flash, .sp.flash { animation: wash 0.45s ease-out; }
-.row.flash .to.pill, .sp.flash .to.pill { animation: pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+/* Entrance when a run lands: the row washes in, its badge, pill and check pop in a quick stagger. */
+.row.flash, .sp.flash { animation: wash 0.32s ease-out; }
+.row.flash .r-kw { animation: pop-sm 0.3s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+.row.flash .to.pill, .sp.flash .to.pill { animation: pop 0.34s cubic-bezier(0.2, 1.5, 0.4, 1) 70ms both; }
+.row.flash .r-state, .sp.flash .r-state { animation: pop-sm 0.3s cubic-bezier(0.2, 1.6, 0.4, 1) 150ms both; }
 @keyframes wash { from { background: rgba(214, 40, 110, 0); } }
-@keyframes pop { from { opacity: 0.6; transform: scale(0.92); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.78) translateX(-6px); } 60% { opacity: 1; } }
+@keyframes pop-sm { from { opacity: 0; transform: scale(0.6); } }
+/* The exit rings when the signal arrives. */
+.to { position: relative; }
+.to.pill.final::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0;
+  box-shadow: 0 0 0 0 var(--accent);
+  animation: jv-ring 2600ms ease-out var(--exit-delay, 840ms) infinite;
+}
+@keyframes jv-ring {
+  0% { opacity: 0.55; box-shadow: 0 0 0 0 var(--accent); }
+  24% { opacity: 0; box-shadow: 0 0 0 9px var(--accent); }
+  100% { opacity: 0; box-shadow: 0 0 0 9px var(--accent); }
+}
 
 /* Fallbacks: same rhythm as rules, set apart by a hairline */
 .foot.specials {
@@ -698,6 +764,8 @@ button { cursor: pointer; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .links .pulse, .to.pill.final::after, .board.signal .card[data-sig]::after,
+  .board.signal .card[data-sig] .q.hot .rail .fill::after, .board.signal .card[data-sig] .row.hot::after { display: none; }
 }
 
 /* ── Theme toggle & Dark-mode surface overrides ──────────────────────── */

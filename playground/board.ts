@@ -57,6 +57,9 @@ export const DICE = `<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="3" f
   `<circle cx="8" cy="8" r="1.05" fill="currentColor"/><circle cx="5.6" cy="10.4" r="1.05" fill="currentColor"/>` +
   `<circle cx="10.4" cy="10.4" r="1.05" fill="currentColor"/>`;
 const CHECK_SVG = `<path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`;
+// Keep in sync with the jv-pulse / jv-ring keyframes in styles.css.
+const PULSE_PERIOD = 2600, PULSE_STEP = 420, PULSE_TRAVEL = 560;
+const PULSE_ANIMS = new Set(["jv-pulse", "jv-ring", "jv-glow", "jv-sweep"]);
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -458,6 +461,8 @@ export function createBoard(root: HTMLElement) {
     groups: Group[]; readsLocal: Set<Group>;
   } = { cards: new Map(), rules: new Map(), rows: new Map(), specials: new Map(), qEls: new Map(), ruleRefs: [], groups: [], readsLocal: new Set() };
   const lastFired = new Map<string, string>();
+  // Set by build() and replay(): the next update re-plays the fired row's entrance even if the route is unchanged.
+  let replayNext = true;
 
   function setCrossHighlight(names?: Set<string>) {
     refs.qEls.forEach((node, key) => node.classList.toggle("ref-hot", Boolean(names && names.has(key))));
@@ -813,7 +818,7 @@ export function createBoard(root: HTMLElement) {
         to.classList.toggle("final", hot && final && g.specials[i].dest.exit);
       });
       const sig = f.row >= 0 ? `r${f.row}` : f.special >= 0 ? `s${f.special}` : "";
-      if (sig && lastFired.get(node.name) !== sig) {
+      if (sig && (replayNext || lastFired.get(node.name) !== sig)) {
         const target = f.row >= 0 ? rows[f.row] : specials[f.special];
         target.classList.remove("flash");
         void target.offsetWidth;
@@ -881,6 +886,7 @@ export function createBoard(root: HTMLElement) {
     root.dataset.stages = String(stageCount);
     root.classList.toggle("has-bypass", Boolean(refs.local && calls.some(g => readsLocal.has(g))));
     applyOffsets(false);
+    replayNext = true;
     update(host);
     return stageCount;
   }
@@ -985,6 +991,7 @@ export function createBoard(root: HTMLElement) {
     for (const g of refs.groups) fired.set(g, firedOf(g, steps.get(g.node.name)));
     ctx = { steps, traced: Boolean(trace), last, fired };
     for (const u of ups) u(ctx);
+    replayNext = false;
     relink();
   }
 
@@ -996,7 +1003,7 @@ export function createBoard(root: HTMLElement) {
   }
   function drawLinks() {
     const moved = root.classList.contains("has-moved");
-    if (layout === "tall" && !moved) { links.innerHTML = ""; return; }
+    if (layout === "tall" && !moved) { links.innerHTML = ""; markArrivals(new Map(), 0); return; }
     const base = root.getBoundingClientRect();
     links.setAttribute("width", String(root.scrollWidth));
     links.setAttribute("height", String(root.scrollHeight));
@@ -1007,6 +1014,20 @@ export function createBoard(root: HTMLElement) {
     const ON = "var(--accent)", OFF = "var(--link-off)", SLATE = "var(--slate)";
     const out: string[] = [];
     const n = (v: number) => Math.round(v * 10) / 10;
+    // Signal flow: each active connector carries a luminous pulse, staggered input → model → rules → exit.
+    let seg = 0;
+    const arrivals = new Map<Element, number>();
+    const reached = (node: Element | undefined, before: number) => {
+      if (!node || seg === before) return;
+      arrivals.set(node, Math.max(arrivals.get(node) ?? 0, (seg - 1) * PULSE_STEP + PULSE_TRAVEL * 0.8));
+    };
+    const pulse = (d: string, len: number) => {
+      const dash = Math.min(22, Math.max(6, len * 0.55));
+      const vars = `--len:${n(len)};--dash:${n(dash)};animation-delay:${seg++ * PULSE_STEP}ms`;
+      const arr = `${n(dash)} ${n(len + dash + 12)}`;
+      out.push(`<path class="pulse glow" d="${d}" stroke-dasharray="${arr}" style="${vars}"/>` +
+        `<path class="pulse core" d="${d}" stroke-dasharray="${arr}" style="${vars}"/>`);
+    };
     const dot = (x: number, y: number, c: string) => `<circle cx="${n(x)}" cy="${n(y)}" r="3" fill="${c}" stroke="var(--canvas)" stroke-width="2"/>`;
     const head = (x: number, y: number, rot: number, c: string) =>
       `<path d="M0 0 L-9 -4.5 L-6.5 0 L-9 4.5 Z" fill="${c}" stroke="${c}" stroke-width="0.75" stroke-linejoin="round" transform="translate(${n(x)} ${n(y)}) rotate(${rot})"/>`;
@@ -1017,6 +1038,7 @@ export function createBoard(root: HTMLElement) {
       const d = Math.abs(y2 - y1) < 1 ? `M${n(x1)} ${n(y1)} H${n(x2 - dir * 5)}`
         : `M${n(x1)} ${n(y1)} H${n(mx - dir * rr)} Q${n(mx)} ${n(y1)} ${n(mx)} ${n(y1 + s * rr)} V${n(y2 - s * rr)} Q${n(mx)} ${n(y2)} ${n(mx + dir * rr)} ${n(y2)} H${n(x2 - dir * 5)}`;
       out.push(`<path d="${d}" stroke="${c}" stroke-width="1.75" stroke-linecap="round" fill="none"/>` + dot(x1, y1, c) + head(x2, y2, dir > 0 ? 0 : 180, c));
+      if (on) pulse(d, Math.abs(x2 - x1) + Math.abs(y2 - y1));
     };
     const elbowV = (x1: number, y1: number, x2: number, y2: number, on: boolean) => {
       const c = on ? ON : OFF;
@@ -1025,6 +1047,7 @@ export function createBoard(root: HTMLElement) {
       const d = Math.abs(x2 - x1) < 1 ? `M${n(x1)} ${n(y1)} V${n(y2 - dir * 5)}`
         : `M${n(x1)} ${n(y1)} V${n(my - dir * rr)} Q${n(x1)} ${n(my)} ${n(x1 + s * rr)} ${n(my)} H${n(x2 - s * rr)} Q${n(x2)} ${n(my)} ${n(x2)} ${n(my + dir * rr)} V${n(y2 - dir * 5)}`;
       out.push(`<path d="${d}" stroke="${c}" stroke-width="1.75" stroke-linecap="round" fill="none"/>` + dot(x1, y1, c) + head(x2, y2, dir > 0 ? 90 : -90, c));
+      if (on) pulse(d, Math.abs(x2 - x1) + Math.abs(y2 - y1));
     };
     const mid = (node: Element) => { const b = box(node); return b.t + b.h / 2; };
     const within = (y: number, b: { t: number; b: number }) => clamp(y, b.t + 28, b.b - 28);
@@ -1041,6 +1064,8 @@ export function createBoard(root: HTMLElement) {
         elbowV(s.l + s.w / 2, s.b, t.l + t.w / 2, t.t - 3, on);
       } else if (moved && s.t > t.b + 4) {
         elbowV(s.l + s.w / 2, s.t, t.l + t.w / 2, t.b + 3, on);
+      } else if (on) {
+        seg++; // Stacked columns hand off through the .vlink arrow; keep the signal's rhythm anyway.
       }
     };
 
@@ -1053,6 +1078,7 @@ export function createBoard(root: HTMLElement) {
       const s = box(source), t = box(firstCard);
       const headY = source === refs.prose ? s.t + Math.min(s.h / 2, 46 + (s.h - 46) / 2) : s.t + s.h / 2;
       connect(s, t, traced, headY);
+      if (seg) { arrivals.set(source, 0); reached(firstCard, 0); }
     }
     for (const g of groups) {
       const f = ctx.fired.get(g);
@@ -1066,7 +1092,9 @@ export function createBoard(root: HTMLElement) {
           if (!card || !from || card === from) return;
           const s = box(from), t = box(card);
           const y = mid(rows[i]);
+          const before = seg;
           connect(s, t, traced && f?.row === i, y, within(y, t));
+          reached(card, before);
         });
         continue;
       }
@@ -1078,7 +1106,9 @@ export function createBoard(root: HTMLElement) {
       const y = hot ? mid(hot) : within(s.t + 46 + (s.h - 46) / 2, t);
       const step = ctx.steps.get(g.node.name);
       const called = traced && step !== undefined && step.kind !== "guard" && step.attempted;
+      const before = seg;
       connect(s, t, called, within(y, s), y);
+      reached(rules, before);
     }
     const reader = groups.find(g => g.node.kind !== "guard" && refs.readsLocal.has(g));
     const rules = reader && refs.rules.get(reader.node);
@@ -1092,7 +1122,7 @@ export function createBoard(root: HTMLElement) {
       const path = Math.abs(x2 - x1) < 2
         ? `M${n(x1)} ${n(l.b + 4)} V${n(tip + 5)}`
         : `M${n(x1)} ${n(l.b + 4)} V${n(y - rr)} Q${n(x1)} ${n(y)} ${n(x1 + dir * rr)} ${n(y)} H${n(x2 - dir * rr)} Q${n(x2)} ${n(y)} ${n(x2)} ${n(y - rr)} V${n(tip + 5)}`;
-      out.push(`<path d="${path}" fill="none" stroke="${SLATE}" stroke-width="1.75" stroke-dasharray="5 5"/>`);
+      out.push(`<path d="${path}" fill="none" stroke="${SLATE}" stroke-width="1.75" stroke-dasharray="5 5"${traced ? ` class="march"` : ""}/>`);
       out.push(dot(x1, l.b, SLATE) + head(x2, tip, -90, SLATE));
       const model = root.querySelector(".col-model");
       const lx = moved ? (x1 + x2) / 2 : (model ? box(model).l + box(model).w / 2 : (x1 + x2) / 2), lw = 152;
@@ -1100,6 +1130,31 @@ export function createBoard(root: HTMLElement) {
         `<text x="${n(lx)}" y="${n(y + 3.8)}" text-anchor="middle" class="bypass">bypasses the model</text>`);
     }
     links.innerHTML = out.join("");
+    markArrivals(arrivals, seg);
+  }
+
+  // Each card the signal reaches lights up as it arrives; the exit pill rings last. Every piece shares one clock,
+  // so redraws (drags, resizes, slider tweaks) never stutter the rhythm.
+  function markArrivals(arrivals: Map<Element, number>, segments: number) {
+    let last = 0;
+    root.querySelectorAll<HTMLElement>(".card").forEach(card => {
+      const at = arrivals.get(card);
+      if (at === undefined) { delete card.dataset.sig; card.style.removeProperty("--arrive"); return; }
+      card.dataset.sig = at === 0 ? "emit" : "recv";
+      card.style.setProperty("--arrive", `${Math.round(at)}ms`);
+      last = Math.max(last, at);
+    });
+    root.classList.toggle("signal", segments > 0);
+    root.style.setProperty("--exit-delay", `${Math.round(last + 300)}ms`);
+    syncPulseClock();
+  }
+
+  function syncPulseClock() {
+    const now = document.timeline.currentTime;
+    if (typeof now !== "number" || typeof root.getAnimations !== "function") return;
+    const base = Math.floor(now / PULSE_PERIOD) * PULSE_PERIOD;
+    for (const a of root.getAnimations({ subtree: true }))
+      if (a instanceof CSSAnimation && PULSE_ANIMS.has(a.animationName) && a.startTime !== base) a.startTime = base;
   }
 
   return {
@@ -1107,6 +1162,8 @@ export function createBoard(root: HTMLElement) {
     update,
     relink,
     resetPositions,
+    /** Re-play the fired row's entrance on the next update (e.g. after a live run returns). */
+    replay() { replayNext = true; },
     get stages() { return stageCount; },
     get dense() { return dense; },
     setLayout(next: Layout) {

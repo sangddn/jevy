@@ -1,7 +1,27 @@
 {
   "name": "jevy",
   "version": "0.2.0",
-  "description": "Compile and run statically checked decision flows with any judgment provider.",
+  "description": "A small, statically checked language for decision programs: explicit rules paired with system-1 decision models.",
+  "keywords": [
+    "jevy",
+    "jev",
+    "decision-models",
+    "system-1",
+    "dsl",
+    "ai",
+    "llm",
+    "routing",
+    "workflow"
+  ],
+  "homepage": "https://sangbox.com/jevy",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sangddn/jevy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sangddn/jevy/issues"
+  },
+  "author": "Sang Doan",
   "type": "module",
   "license": "MIT",
   "engines": {
