@@ -16,7 +16,7 @@
   "homepage": "https://sangbox.com/jevy",
   "repository": {
     "type": "git",
-    "url": "https://github.com/sangddn/jevy.git"
+    "url": "git+https://github.com/sangddn/jevy.git"
   },
   "bugs": {
     "url": "https://github.com/sangddn/jevy/issues"
@@ -36,7 +36,7 @@
   },
   "sideEffects": false,
   "bin": {
-    "jevy": "./dist/cli.js"
+    "jevy": "dist/cli.js"
   },
   "files": [
     "dist",
