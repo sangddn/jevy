@@ -1,3 +1,4 @@
+import type { MediaRef } from "../media.js";
 import type { QuestionObservation } from "../normalize.js";
 
 export type JudgmentQuestion =
@@ -13,6 +14,8 @@ export interface JudgmentRequest {
   dataCollection: "deny" | "allow";
   signal?: AbortSignal;
   sessionId?: string;
+  /** Media values inside `state`, in projection order. Absent when the state carries no media. */
+  media?: MediaRef[];
 }
 
 export interface EscalateRequest {
@@ -24,6 +27,8 @@ export interface EscalateRequest {
   maxOutputTokens: number;
   dataCollection: "deny" | "allow";
   signal?: AbortSignal;
+  /** Media values inside `state`, in projection order. Absent when the state carries no media. */
+  media?: MediaRef[];
 }
 
 export interface JudgmentUsage {
@@ -79,7 +84,7 @@ export type HostedAdapterOptions = {
 export class AdapterError extends Error {
   constructor(
     readonly code: "http" | "timeout" | "aborted" | "network" | "bad_json" | "provider_error"
-      | "invalid_request" | "unsupported" | "refusal",
+      | "invalid_request" | "unsupported" | "unsupported_media" | "refusal",
     message: string = code,
     readonly status?: number,
   ) {
@@ -89,3 +94,9 @@ export class AdapterError extends Error {
 }
 
 export const PORTABLE_QUESTION_KEY = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** Fails closed before any request when `state` carries a media kind the provider cannot read. */
+export function requireMedia(provider: string, media: readonly MediaRef[] | undefined, supported: readonly string[]): void {
+  const unsupported = media?.find(ref => !supported.includes(ref.kind));
+  if (unsupported) throw new AdapterError("unsupported_media", `${provider} cannot read ${unsupported.kind} inputs`);
+}

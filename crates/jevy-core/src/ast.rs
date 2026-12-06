@@ -36,11 +36,38 @@ pub struct Entry<T> {
     pub value: T,
 }
 
+/// An opaque media primitive. Media is input/state-only and never appears in outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MediaKind {
+    Image,
+    Audio,
+    Video,
+    Pdf,
+}
+
+impl MediaKind {
+    pub const ALL: [MediaKind; 4] = [MediaKind::Image, MediaKind::Audio, MediaKind::Video, MediaKind::Pdf];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MediaKind::Image => "image",
+            MediaKind::Audio => "audio",
+            MediaKind::Video => "video",
+            MediaKind::Pdf => "pdf",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        MediaKind::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum TypeExprKind {
     String,
     Number,
     Boolean,
+    Media(MediaKind),
     Literal(String),
     Alias(String),
     Array(Box<TypeExpr>),
@@ -228,6 +255,7 @@ impl TypeExpr {
             TypeExprKind::String => fields.push(("kind", "string".into())),
             TypeExprKind::Number => fields.push(("kind", "number".into())),
             TypeExprKind::Boolean => fields.push(("kind", "boolean".into())),
+            TypeExprKind::Media(kind) => fields.push(("kind", kind.as_str().into())),
             TypeExprKind::Literal(v) => fields.extend([("kind", "literal".into()), ("value", v.clone().into())]),
             TypeExprKind::Alias(n) => fields.extend([("kind", "alias".into()), ("name", n.clone().into())]),
             TypeExprKind::Array(item) => fields.extend([("kind", "array".into()), ("item", item.to_json())]),

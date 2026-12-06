@@ -1,5 +1,31 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`'ClaimReview' runs against its public fixture and renders its flowchart 1`] = `
+"flowchart TD
+  entry(["start"])
+  entry --> n0
+  n0{"coverage"}
+  n0r0(("return deny"))
+  n0 -->|"when 1"| n0r0
+  n0r1(("return manual_review"))
+  n0 -->|"when 2"| n0r1
+  n0 -->|"else"| n1
+  n1(["evidence"])
+  n1r0(("return manual_review"))
+  n1 -->|"on error"| n1r0
+  n1r1(("return manual_review"))
+  n1 -->|"when 1"| n1r1
+  n1r2(("return manual_review"))
+  n1 -->|"when 2"| n1r2
+  n1r3(("return deny"))
+  n1 -->|"when 3"| n1r3
+  n1r4(("return instant_approve"))
+  n1 -->|"when 4"| n1r4
+  n1r5(("return manual_review"))
+  n1 -->|"else"| n1r5
+"
+`;
+
 exports[`'InboxTriage' runs against its public fixture and renders its flowchart 1`] = `
 "flowchart TD
   entry(["start"])

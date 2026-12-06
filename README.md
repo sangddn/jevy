@@ -90,12 +90,14 @@ Confidence, margin, and entropy are computed locally from raw probabilities, so 
 
 Four small zero-dependency adapters are included out of the box (`{ apiKey, model?, baseUrl?, fetch?, timeoutMs? }`):
 
-| Adapter | Default model | Notes |
-|---|---|---|
-| `openRouterAdapter` | `typesafe/jev-1.14` | Routes Jev, `openai/gpt-6-luna-decisions`, and `google/gemini-decision-1`; supports `data_collection: deny` |
-| `openAIAdapter` | `gpt-6-luna` | Up to 400 questions and 10 score levels per call; fails closed on `data_collection: deny` |
-| `geminiAdapter` | `gemini-decision-1` | Maps safety rejections to `refusal`; fails closed on `data_collection: deny` |
-| `mockAdapter` | `mock` | Scripted answers for offline tests and CI |
+| Adapter | Default model | Modalities | Notes |
+|---|---|---|---|
+| `openRouterAdapter` | `typesafe/jev-1.14` | text, `image` *(inline PNG/JPEG on Jev)* | Routes Jev, `openai/gpt-6-luna-decisions`, and `google/gemini-decision-1`; supports `data_collection: deny` |
+| `openAIAdapter` | `gpt-6-luna` | text, `image` | Up to 400 questions and 10 score levels per call; fails closed on `data_collection: deny` |
+| `geminiAdapter` | `gemini-decision-1` | text, `image`, `audio`, `video`, `pdf` | Maps safety rejections to `refusal`; fails closed on `data_collection: deny` |
+| `mockAdapter` | `mock` | all | Scripted answers for offline tests and CI |
+
+Flows can declare multimodal inputs (`image`, `audio`, `video`, `pdf`) and project them straight into `state: [...]`. If a flow sends a modality a provider doesn't accept, the adapter fails closed (`unsupported_media`) before making an HTTP request and routes to `on error`.
 
 ## CLI and diagrams
 
@@ -124,14 +126,15 @@ cargo add jevy-core   # Rust (sans-IO core)
 
 ## Backends
 
-`.jevy` is a language-agnostic format backed by a 197-case JSON conformance suite (`conformance/`):
+`.jevy` is a language-agnostic format backed by a 237-case JSON conformance suite (`conformance/`):
 
 - **TypeScript** (`src/`): zero-dependency runtime for Node, Bun, Deno, Cloudflare Workers, and browsers.
 - **Rust core** (`crates/jevy-core`): sans-IO compiler, normalizer, and stepping evaluator with bindings for **WASM** (`crates/jevy-wasm`), **Python** (`crates/jevy-python`), and **C / Swift / Go** (`crates/jevy-c`, `crates/jevy-c/include/jevy.h`).
 
 ## Examples
 
-- [`examples/pager-router.jevy`](examples/pager-router.jevy) — on-call routing with local deploy age and tier checks
-- [`examples/inbox-triage.jevy`](examples/inbox-triage.jevy) — VIP/no-reply `guard` before a `score` + `bool` judge
-- [`examples/pr-review-gate.jevy`](examples/pr-review-gate.jevy) — path/size guard + `choice` test-adequacy check
 - [`examples/support-triage.jevy`](examples/support-triage.jevy) — fraud/legal priority rules + nullable `charge_cents` narrowing
+- [`examples/inbox-triage.jevy`](examples/inbox-triage.jevy) — VIP/no-reply `guard` before a `score` + `bool` judge
+- [`examples/pager-router.jevy`](examples/pager-router.jevy) — on-call routing with local deploy age and tier checks
+- [`examples/pr-review-gate.jevy`](examples/pr-review-gate.jevy) — path/size guard + `choice` test-adequacy check
+- [`examples/claim-review.jevy`](examples/claim-review.jevy) — multimodal damage photo (`image?`) + invoice (`pdf?`) with local claim-amount rules

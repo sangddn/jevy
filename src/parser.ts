@@ -2,6 +2,9 @@ import { BUILTINS, RESERVED, type Arm, type Entry, type Expr, type Field, type N
 import { SyntaxDiagnostic, type Span } from "./diagnostics.js";
 import { lex, type Token } from "./lexer.js";
 
+type BuiltinType = "string" | "number" | "boolean" | "image" | "audio" | "video" | "pdf";
+const BUILTIN_TYPES = new Set<string>(["string", "number", "boolean", "image", "audio", "video", "pdf"]);
+
 class Parser {
   private readonly tokens: ReturnType<typeof lex>;
   private queue: Token[] = [];
@@ -179,8 +182,8 @@ class Parser {
       result = { kind: "literal", value: this.string(false), span };
     } else {
       const { name } = this.name();
-      result = name === "string" || name === "number" || name === "boolean"
-        ? { kind: name, span } : { kind: "alias", name, span };
+      result = BUILTIN_TYPES.has(name)
+        ? { kind: name as BuiltinType, span } : { kind: "alias", name, span };
     }
     while (this.eat("[")) {
       this.expect("]");

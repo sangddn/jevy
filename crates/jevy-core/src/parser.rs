@@ -276,7 +276,10 @@ impl Parser {
                 "string" => TypeExprKind::String,
                 "number" => TypeExprKind::Number,
                 "boolean" => TypeExprKind::Boolean,
-                _ => TypeExprKind::Alias(name),
+                _ => match MediaKind::from_name(&name) {
+                    Some(kind) => TypeExprKind::Media(kind),
+                    None => TypeExprKind::Alias(name),
+                },
             };
             TypeExpr { kind, span }
         };

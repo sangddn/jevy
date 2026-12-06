@@ -1,0 +1,9 @@
+{
+  "judge": {
+    "evidence": {
+      "damage_shown": { "type": "bool", "p": 0.96 },
+      "item_on_invoice": { "type": "bool", "p": 0.94 },
+      "looks_altered": { "type": "bool", "p": 0.03 }
+    }
+  }
+}

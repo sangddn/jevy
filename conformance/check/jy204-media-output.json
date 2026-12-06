@@ -1,0 +1,32 @@
+{
+  "description": "Outputs stay pure JSON: no media types",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string shot: image? }\nstart -> a\nleaf a { return { value: \"x\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Output cannot contain media types",
+        "span": {
+          "line": 11,
+          "col": 8,
+          "endLine": 11,
+          "endCol": 38
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY204",
+        "message": "Return does not conform to output",
+        "span": {
+          "line": 13,
+          "col": 10,
+          "endLine": 13,
+          "endCol": 31
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

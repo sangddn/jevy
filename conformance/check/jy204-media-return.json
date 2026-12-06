@@ -1,0 +1,21 @@
+{
+  "description": "Media cannot flow into an output",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string }\nstart -> a\nleaf a { return { value: input.photo ?? input.note } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Return does not conform to output",
+        "span": {
+          "line": 13,
+          "col": 10,
+          "endLine": 13,
+          "endCol": 53
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

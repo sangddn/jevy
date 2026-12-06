@@ -1,7 +1,23 @@
 import { get } from "../data.js";
 import { DEFAULT_GEMINI_MODEL, DEFAULT_PRICING, findRate } from "../pricing.js";
 import { endpoint, extractUsage, http, mapObservations, metadata, rejectUnsupportedDataCollection, validateQuestions } from "./http.js";
-import { AdapterError, type HostedAdapterOptions, type JudgmentAdapter } from "./types.js";
+import { splitMedia, type MediaPart } from "../media.js";
+import { AdapterError, type HostedAdapterOptions, type JudgmentAdapter, type JudgmentRequest } from "./types.js";
+
+function mediaContent(part: MediaPart): object {
+  const type = part.kind === "pdf" ? "document" : part.kind;
+  const mime = part.kind === "pdf" ? "application/pdf" : part.mimeType;
+  return { type, ...(part.data === undefined ? { uri: part.url } : { data: part.data }), ...(mime === undefined ? {} : { mime_type: mime }) };
+}
+
+/** Gemini reads all four media kinds as typed Interactions content parts after the JSON context. */
+function wireInput(req: JudgmentRequest): unknown {
+  // In REST, typed content parts sit in an array. Plain strings can be sent directly.
+  if (typeof req.state === "string") return req.state;
+  if (!req.media?.length) return [{ type: "text", text: JSON.stringify(req.state) }];
+  const { context, parts } = splitMedia(req.state, req.media);
+  return [...(context ? [{ type: "text", text: JSON.stringify(context) }] : []), ...parts.map(mediaContent)];
+}
 
 const safetyCodes = new Set(["safety", "prohibited_content", "blocklist", "image_safety", "content_blocked"]);
 const isSafetyCode = (code: unknown) => typeof code === "string" && safetyCodes.has(code.toLowerCase());
@@ -28,8 +44,7 @@ export function geminiAdapter(options: HostedAdapterOptions): JudgmentAdapter {
           true_description: q.criteria.true, false_description: q.criteria.false,
         } } : {}) }
         : q]));
-      // In REST, typed content parts sit in an array. Plain strings can be sent directly.
-      const input = typeof req.state === "string" ? req.state : [{ type: "text", text: JSON.stringify(req.state) }];
+      const input = wireInput(req);
       const body = await post(url, { model, input, questions }, req.signal, (status, raw) =>
         status === 400 && isSafetyError(raw)
           ? new AdapterError("refusal", "Gemini blocked the request", status) : undefined);

@@ -1,0 +1,21 @@
+{
+  "description": "Media values cannot be ordered",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string }\nstart -> a\nguard a { when input.photo != null and input.photo >= input.photo -> return { value: \"x\" } else -> return { value: \"y\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "Media values cannot be ordered",
+        "span": {
+          "line": 13,
+          "col": 40,
+          "endLine": 13,
+          "endCol": 66
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

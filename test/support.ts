@@ -6,6 +6,7 @@ const catalog = [
   ["inbox-triage", "InboxTriage", "inbox", "interrupt"],
   ["pr-review-gate", "PrReviewGate", "pr", "auto_approve"],
   ["pager-router", "PagerRouter", "pager", "roll_back"],
+  ["claim-review", "ClaimReview", "claim", "instant_approve"],
 ] as const;
 
 export const examples = await Promise.all(catalog.map(async ([file, name, prefix, exit]) => {

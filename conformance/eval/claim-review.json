@@ -1,0 +1,1645 @@
+{
+  "description": "Runs of examples/claim-review.jevy",
+  "source": "// Requires Gemini Decision 1 (reads images + PDFs; Gemini direct requires data_collection: allow)\nflow ClaimReview 0.3.0 {\n  max_calls: 1\n  data_collection: allow\n}\n\ninput {\n  description: string\n  damage_photo: image?\n  invoice: pdf?\n  claim_cents: number\n  policy_active: boolean\n}\n\noutput: \"instant_approve\" | \"manual_review\" | \"deny\"\n\nstart -> coverage\n\n// Coverage and amounts stay local. Only the description, photo, and invoice reach the model.\nguard coverage {\n  when not input.policy_active -> return \"deny\"\n  when input.damage_photo == null or input.invoice == null -> return \"manual_review\"\n  else -> evidence\n}\n\n// Providers that cannot read PDFs fail closed to on error before any request.\njudge evidence {\n  state: [input.description, input.damage_photo, input.invoice]\n  min_confidence: 0.7\n  damage_shown: bool { ask: \"Does the photo show damage that matches the description?\" }\n  item_on_invoice: bool { ask: \"Does the invoice list the item described in the claim?\" }\n  looks_altered: bool { ask: \"Do the photo or invoice look edited, reused, or inconsistent with each other?\" }\n\n  on error -> return \"manual_review\"\n  route {\n    when looks_altered and looks_altered.confident -> return \"manual_review\"\n    when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident\n      -> return \"manual_review\"\n    when not damage_shown -> return \"deny\"\n    when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000 -> return \"instant_approve\"\n    else -> return \"manual_review\"\n  }\n}\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "public fixture",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.94
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "instant_approve",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.94,
+                  "confidence": 0.8799999999999999,
+                  "margin": 0.8799999999999999,
+                  "entropy": 0.32744491915447643,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description"
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown",
+                  "taken": false
+                },
+                {
+                  "text": "when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 4",
+              "next": "evidence:return:when 4"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "instant_approve"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "public fixture with projected state",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "options": {
+        "includeState": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.94
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "instant_approve",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.94,
+                  "confidence": 0.8799999999999999,
+                  "margin": 0.8799999999999999,
+                  "entropy": 0.32744491915447643,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description",
+                  "value": "The ceramic lamp I bought on March 3 arrived with its base cracked in two."
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo",
+                  "value": "<image image/png 523 B>"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice",
+                  "value": "<pdf application/pdf 802 B>"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown",
+                  "taken": false
+                },
+                {
+                  "text": "when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 4",
+              "next": "evidence:return:when 4"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "instant_approve"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "inactive policy denies without the model",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": false
+      },
+      "responses": {},
+      "expected": {
+        "output": "deny",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": true
+                }
+              ],
+              "next": "coverage:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "coverage",
+              "output": "deny"
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "missing photo goes to a person",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": null,
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {},
+      "expected": {
+        "output": "manual_review",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": 1,
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": true
+                }
+              ],
+              "next": "coverage:return:when 2"
+            },
+            {
+              "kind": "return",
+              "nodeId": "coverage",
+              "output": "manual_review"
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "omitted invoice goes to a person",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {},
+      "expected": {
+        "output": "manual_review",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": 1,
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": true
+                }
+              ],
+              "next": "coverage:return:when 2"
+            },
+            {
+              "kind": "return",
+              "nodeId": "coverage",
+              "output": "manual_review"
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "inline data URL photo",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "options": {
+        "includeState": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.94
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "instant_approve",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.94,
+                  "confidence": 0.8799999999999999,
+                  "margin": 0.8799999999999999,
+                  "entropy": 0.32744491915447643,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description",
+                  "value": "The ceramic lamp I bought on March 3 arrived with its base cracked in two."
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo",
+                  "value": "<image image/png 70 B>"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice",
+                  "value": "<pdf application/pdf 802 B>"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown",
+                  "taken": false
+                },
+                {
+                  "text": "when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 4",
+              "next": "evidence:return:when 4"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "instant_approve"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "altered evidence",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.94
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.92
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "manual_review",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.94,
+                  "confidence": 0.8799999999999999,
+                  "margin": 0.8799999999999999,
+                  "entropy": 0.32744491915447643,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": true,
+                  "p": 0.92,
+                  "confidence": 0.8400000000000001,
+                  "margin": 0.8400000000000001,
+                  "entropy": 0.40217919020227266,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description"
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "evidence:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "manual_review"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "no visible damage",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.04
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.94
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "deny",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": false,
+                  "p": 0.04,
+                  "confidence": 0.92,
+                  "margin": 0.92,
+                  "entropy": 0.24229218908241482,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.94,
+                  "confidence": 0.8799999999999999,
+                  "margin": 0.8799999999999999,
+                  "entropy": 0.32744491915447643,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description"
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 3",
+              "next": "evidence:return:when 3"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "deny"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "uncertain invoice",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.6
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "manual_review",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.6,
+                  "confidence": 0.19999999999999996,
+                  "margin": 0.19999999999999996,
+                  "entropy": 0.9709505944546686,
+                  "confident": false,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description"
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 2",
+              "next": "evidence:return:when 2"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "manual_review"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "claim above the instant cap",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 50001,
+        "policy_active": true
+      },
+      "responses": {
+        "evidence": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-evidence",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "damage_shown": {
+              "type": "bool",
+              "p": 0.96
+            },
+            "item_on_invoice": {
+              "type": "bool",
+              "p": 0.94
+            },
+            "looks_altered": {
+              "type": "bool",
+              "p": 0.03
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "manual_review",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-evidence",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {
+                "damage_shown": {
+                  "label": true,
+                  "p": 0.96,
+                  "confidence": 0.9199999999999999,
+                  "margin": 0.9199999999999999,
+                  "entropy": 0.24229218908241493,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "item_on_invoice": {
+                  "label": true,
+                  "p": 0.94,
+                  "confidence": 0.8799999999999999,
+                  "margin": 0.8799999999999999,
+                  "entropy": 0.32744491915447643,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "looks_altered": {
+                  "label": false,
+                  "p": 0.03,
+                  "confidence": 0.94,
+                  "margin": 0.94,
+                  "entropy": 0.1943918578315762,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description"
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when looks_altered and looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident",
+                  "taken": false
+                },
+                {
+                  "text": "when not damage_shown",
+                  "taken": false
+                },
+                {
+                  "text": "when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "else",
+              "next": "evidence:return:else"
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "manual_review"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "provider without PDF support fails closed",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {
+        "evidence": {
+          "error": "unsupported_media"
+        }
+      },
+      "requestMedia": {
+        "evidence": [
+          {
+            "kind": "image",
+            "path": [
+              "damage_photo"
+            ]
+          },
+          {
+            "kind": "pdf",
+            "path": [
+              "invoice"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": "manual_review",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "coverage",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when not input.policy_active",
+                  "taken": false
+                },
+                {
+                  "text": "when input.damage_photo == null or input.invoice == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "evidence"
+            },
+            {
+              "responseModel": null,
+              "responseId": null,
+              "provider": "mock",
+              "costUsd": 0,
+              "inputTokens": null,
+              "outputTokens": null,
+              "replayed": false,
+              "attempted": false,
+              "kind": "judge",
+              "nodeId": "evidence",
+              "model": "mock",
+              "answers": {},
+              "projection": [
+                {
+                  "name": "description",
+                  "expression": "input.description"
+                },
+                {
+                  "name": "damage_photo",
+                  "expression": "input.damage_photo"
+                },
+                {
+                  "name": "invoice",
+                  "expression": "input.invoice"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "evidence:return:on error",
+              "failure": {
+                "code": "unsupported_media",
+                "questions": [
+                  "damage_shown",
+                  "item_on_invoice",
+                  "looks_altered"
+                ],
+                "details": {
+                  "damage_shown": "unsupported_media",
+                  "item_on_invoice": "unsupported_media",
+                  "looks_altered": "unsupported_media"
+                },
+                "request": true
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "evidence",
+              "output": "manual_review"
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "ClaimReview",
+          "flowVersion": "0.3.0"
+        }
+      }
+    },
+    {
+      "name": "photo with a PDF MIME type",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          "mimeType": "application/pdf"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {},
+      "expected": {
+        "error": {
+          "kind": "input",
+          "message": "Invalid jevy input: $.damage_photo Expected image/* media, got application/pdf",
+          "issues": [
+            {
+              "path": "$.damage_photo",
+              "message": "Expected image/* media, got application/pdf"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invoice without base64 data",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "data": "not base64",
+          "mimeType": "application/pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {},
+      "expected": {
+        "error": {
+          "kind": "input",
+          "message": "Invalid jevy input: $.invoice Media data must be non-empty base64",
+          "issues": [
+            {
+              "path": "$.invoice",
+              "message": "Media data must be non-empty base64"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "invoice with both url and data",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAIAAAACABAMAAAAxEHz4AAAAMFBMVEXy8e3w7+vp6eje3t7Z2NPaz87EzOmtqdjYfJ9zieBJZ9w7W9vXPnvWKG55NlY/P0bfm3HtAAABlklEQVR42u2Yv0vDQBTH2xQs6ZShk1MGB9GlQzenGAsOjh0V3Lt076pbC927qGs2hZYmowguHYUOPv8VDYJwuXp335dbFN53O8h9yH3e4+VHoyGRSCQSiT17hSHXICA0AeYg4MgEeAABExNgBQIWJsAa298qjOlBgLYZMIYA+2bAPQQYmQFLP4egxaCwJPZziFns2AB3fg4xiwsbYO3pELHYtgPG9YcBanFkByz9HAIWg8wOyGM/h26LoQvgGqwnLsBT3YEKDtZm5gLkUb2HEvp4Ct0Au8VjN+DRz6HLYuYG5J4O7RZDBDD3c2i3OEEAq/rDALCo57OM1/uWAAQgAAEIQAB/DfDBBjTP1FzSrbqMkE/nCmBGW3WJfDx31Q3nRDfqOgEAB+qGK3ofqutTANBXrh9s6K1yopTpUD8BYjGwKCwTs4owINoOq4AeqwgXRPRaJSQ8h9MdQsrrw18IEcfhD4FjsaVZLwtJLxyLXe0ONqRVMuE08ncdqr3sbOb+zgm0VkyZ02H27Plz8lD+z0okEsl/yhdclEbn8KITvQAAAABJRU5ErkJggg==",
+          "mimeType": "image/png",
+          "filename": "lamp-base.png"
+        },
+        "invoice": {
+          "url": "https://example.com/i.pdf",
+          "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          "mimeType": "application/pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {},
+      "expected": {
+        "error": {
+          "kind": "input",
+          "message": "Invalid jevy input: $.invoice Media takes url or data, not both",
+          "issues": [
+            {
+              "path": "$.invoice",
+              "message": "Media takes url or data, not both"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mismatched data URL MIME type",
+      "input": {
+        "description": "The ceramic lamp I bought on March 3 arrived with its base cracked in two.",
+        "damage_photo": {
+          "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+          "mimeType": "image/gif"
+        },
+        "invoice": {
+          "data": "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvQ29udGVudHMgNCAwIFIgL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgNSAwIFIgPj4gPj4gPj4KZW5kb2JqCjQgMCBvYmoKPDwgL0xlbmd0aCAyNTggPj4Kc3RyZWFtCkJUIC9GMSAxMiBUZiBFVApCVCAvRjEgMTggVGYgNzIgNzIwIFRkIChJbnZvaWNlIDEwNDIpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2OTAgVGQgKERhdGU6IE1hcmNoIDMpIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2NzAgVGQgKEl0ZW06IENlcmFtaWMgdGFibGUgbGFtcCkgVGogRVQKQlQgL0YxIDEyIFRmIDcyIDY1MCBUZCAoUXR5IDEgICBQcmljZSAkODkuMDApIFRqIEVUCkJUIC9GMSAxMiBUZiA3MiA2MjAgVGQgKFRvdGFsOiAkODkuMDApIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKNSAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCnhyZWYKMCA2CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKMDAwMDAwMDI0MSAwMDAwMCBuIAowMDAwMDAwNTQ5IDAwMDAwIG4gCnRyYWlsZXIKPDwgL1NpemUgNiAvUm9vdCAxIDAgUiA+PgpzdGFydHhyZWYKNjE5CiUlRU9GCg==",
+          "mimeType": "application/pdf",
+          "filename": "invoice-1042.pdf"
+        },
+        "claim_cents": 8900,
+        "policy_active": true
+      },
+      "responses": {},
+      "expected": {
+        "error": {
+          "kind": "input",
+          "message": "Invalid jevy input: $.damage_photo mimeType does not match the data URL",
+          "issues": [
+            {
+              "path": "$.damage_photo",
+              "message": "mimeType does not match the data URL"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

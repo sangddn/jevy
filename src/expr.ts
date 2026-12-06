@@ -1,6 +1,6 @@
 import type { Expr } from "./ast.js";
 import { canonical, get } from "./data.js";
-import { BOOLEAN, INVALID, NUMBER, STRING, fieldType, hasNull, isSubtype, literalType, members, union, uniqueNames, withoutNull, type Report, type Type } from "./types.js";
+import { BOOLEAN, INVALID, NUMBER, STRING, containsMedia, fieldType, isMediaKind, hasNull, isSubtype, literalType, members, union, uniqueNames, withoutNull, type Report, type StateShape, type Type } from "./types.js";
 
 export function visitExpr(expr: Expr, visit: (expr: Expr) => boolean | void): void {
   if (visit(expr) === false) return;
@@ -85,6 +85,7 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
         ? scope.input : child(expr.base));
       if (question && expr.name === "expected" && question.levels === undefined)
         return here("JY202", ".expected is only available on a score question");
+      if (members(base).some(member => isMediaKind(member.kind))) return here("JY202", "Media values have no fields");
       if (hasNull(base)) return here("JY203", "Narrow the optional record before accessing its fields");
       const type = fieldType(base, expr.name);
       return type ? refined(type) : here("JY201", `Unknown field "${pathOf(expr) ?? expr.name}"`);
@@ -115,13 +116,17 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
             "any_in expects a non-null list", expr.args[i].span);
           return false;
         });
+        if (left && right && !types.some(scalarInvalid) && types.some(containsMedia))
+          return here("JY202", "any_in cannot compare media values");
         if (left && right && !types.some(scalarInvalid)
           && !comparable(arrayItem(types[0]), arrayItem(types[1]))) {
           return here("JY202", "any_in expects compatible lists");
         }
         return BOOLEAN;
       }
-      types.forEach((type, i) => need(type, STRING, expr.args[i]));
+      types.forEach((type, i) => containsMedia(type)
+        ? report("JY202", `${expr.name} does not accept media values`, expr.args[i].span)
+        : need(type, STRING, expr.args[i]));
       return expr.name === "lower" ? STRING : BOOLEAN;
     }
     case "binary": {
@@ -135,6 +140,12 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
         return BOOLEAN;
       }
       if (scalarInvalid(a) || scalarInvalid(b)) return INVALID;
+      if (containsMedia(a) || containsMedia(b)) {
+        const isNull = (e: Expr) => e.kind === "literal" && e.value === null;
+        const eq = op === "==" || op === "!=";
+        if (!eq || !(isNull(left) || isNull(right))) return here("JY202", eq ? "Media values can only be compared with null"
+          : op === "in" || op === "not in" ? "Media values cannot be tested for membership" : "Media values cannot be ordered");
+      }
       if (op === "in" || op === "not in") {
         const nullSafe = withoutNull(b);
         if (!members(nullSafe).every(type => type.kind === "array") || nullSafe.kind === "never")
@@ -249,4 +260,22 @@ export function evaluate(expr: Expr, scope: EvalScope): unknown {
     }
   }
   throw new Error("Invalid compiled expression");
+}
+
+/** The media shape of a state expression whose static type is `type`. Array/record literals and
+ * `??` keep each branch's own shape instead of the joined union, so `[input.voice, input.scan]`
+ * and `input.photo ?? input.invoice` preserve their selected media kind. */
+export function stateShape(expr: Expr, type: Type, scope: Scope): StateShape {
+  if (!containsMedia(type)) return type;
+  const quiet: Report = () => {};
+  const shape = (item: Expr) => stateShape(item, infer(item, scope, quiet), scope);
+  if (expr.kind === "array") return { kind: "tuple", items: expr.items.map(shape) };
+  if (expr.kind === "record") return { kind: "fields", fields: expr.fields.map(field => ({ name: field.name, shape: shape(field.value) })) };
+  if (expr.kind === "binary" && expr.op === "??") return { kind: "coalesce", left: shape(expr.left), right: shape(expr.right) };
+  if (expr.kind === "field" && expr.base.kind !== "name") {
+    const base = shape(expr.base);
+    if (base.kind === "tuple" || base.kind === "fields" || base.kind === "coalesce" || base.kind === "field" || base.kind === "union")
+      return { kind: "field", base, name: expr.name };
+  }
+  return type;
 }

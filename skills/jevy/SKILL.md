@@ -5,7 +5,7 @@ description: Write, edit, typecheck, test, and visualize .jevy decision flows. L
 
 # jevy Authoring Skill
 
-Last updated: 2026-12-06 (jevy v0.2.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
+Last updated: 2026-12-06 (jevy v0.3.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
 
 `jevy` is a small, statically checked DSL for hybrid decision logic: deterministic rules (`tier == 1`, `deploy_age_min <= 30`) combined with System-1 / decision-model calls (TypeSafe Jev, OpenAI `gpt-6-luna`, Gemini Decision 1) in one self-contained file.
 
@@ -98,7 +98,8 @@ judge read_alert {
 
 ## Expressions & Question Properties
 
-- **Types:** `string`, `number`, `boolean`, string literals `"a" | "b"`, arrays `T[]`, optional `T?`, records `{ k: T }`, type aliases.
+- **Types:** `string`, `number`, `boolean`, media (`image`, `audio`, `video`, `pdf` — input/state only), string literals `"a" | "b"`, arrays `T[]`, optional `T?`, records `{ k: T }`, type aliases.
+- **Media inputs:** runtime values are `{ url, mimeType? }` (strict `http(s)` URL or padded base64 `data:` URL) or `{ data, mimeType, filename? }` (canonical padded base64; mixed media unions like `image | pdf` require `mimeType` or a `data:` URL). Media values can be projected into `state:`, null-checked (`input.photo != null`), or counted in arrays (`len(input.photos)`), but cannot appear in `output` or take defaults. Provider support: OpenRouter/Jev (`image`, inline PNG/JPEG only), OpenAI (`image`), Gemini (`image`, `audio`, `video`, `pdf`); unsupported kinds fail closed to `on error` (`unsupported_media`).
 - **Operators (lowest to highest precedence):** `or`, `and`, `not`, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`), null coalesce (`??`), field access (`.`).
 - **Built-ins:** `starts_with(s, prefix)`, `ends_with(s, suffix)`, `contains(s, sub)`, `lower(s)`, `len(s_or_arr)`, `any_in(arr, targets)`.
 - **Question values in `route`:**

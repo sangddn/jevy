@@ -1,0 +1,21 @@
+{
+  "description": "any_in cannot compare media",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string }\nstart -> a\nguard a { when any_in(input.photos, input.photos) -> return { value: \"x\" } else -> return { value: \"y\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "any_in cannot compare media values",
+        "span": {
+          "line": 13,
+          "col": 16,
+          "endLine": 13,
+          "endCol": 50
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

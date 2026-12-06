@@ -2,14 +2,27 @@ import type { Entry, Field, Scalar, TypeExpr } from "./ast.js";
 import type { Span } from "./diagnostics.js";
 import { finite, isRecord, own } from "./data.js";
 
+export type MediaKind = "image" | "audio" | "video" | "pdf";
+export const MEDIA_KINDS: readonly MediaKind[] = ["image", "audio", "video", "pdf"];
+export const isMediaKind = (kind: string): kind is MediaKind => (MEDIA_KINDS as readonly string[]).includes(kind);
+
 export type Type =
-  | { kind: "string" | "number" | "boolean" | "null" | "invalid" | "never" }
+  | { kind: "string" | "number" | "boolean" | "null" | "invalid" | "never" | MediaKind }
   | { kind: "literal"; value: Exclude<Scalar, null> }
   | { kind: "array"; item: Type }
   | { kind: "union"; members: Type[] }
   | { kind: "record"; fields: ResolvedField[] };
 
 export interface ResolvedField { name: string; type: Type; default?: Scalar }
+
+/** Where media sits in a projected state entry. Usually the entry's static type; array, record,
+ * null-coalescing (`??`), and field expressions over them keep each branch's own shape, so
+ * `[input.voice, input.scan]` and `input.photo ?? input.invoice` preserve their selected media kind. */
+export type StateShape = Type
+  | { kind: "tuple"; items: StateShape[] }
+  | { kind: "fields"; fields: { name: string; shape: StateShape }[] }
+  | { kind: "coalesce"; left: StateShape; right: StateShape }
+  | { kind: "field"; base: StateShape; name: string };
 export type Report = (code: string, message: string, span: Span) => void;
 export const BOOLEAN: Type = { kind: "boolean" };
 export const NUMBER: Type = { kind: "number" };
@@ -75,7 +88,9 @@ export function typeResolver(aliases: Entry<TypeExpr>[], report: Report) {
     uniqueNames(fields, report);
     return { kind: "record", fields: fields.map(({ name, type: expr, default: value, span }) => {
       const type = resolve(expr);
-      if (value !== undefined && (!isSubtype(literalType(value), type)
+      if (value !== undefined && containsMedia(type)) {
+        report("JY204", `Media field "${name}" cannot have a default`, span);
+      } else if (value !== undefined && (!isSubtype(literalType(value), type)
         || (typeof value === "number" && !finite(value)))) {
         report("JY204", `Default for "${name}" does not conform to its field type`, span);
       }
@@ -85,6 +100,16 @@ export function typeResolver(aliases: Entry<TypeExpr>[], report: Report) {
 
   for (const { name, span } of aliases) alias(name, span);
   return { resolve, record };
+}
+
+/** Whether a media type appears anywhere inside `type` (arrays, records, unions). */
+export function containsMedia(type: Type): boolean {
+  switch (type.kind) {
+    case "array": return containsMedia(type.item);
+    case "union": return type.members.some(containsMedia);
+    case "record": return type.fields.some(field => containsMedia(field.type));
+    default: return isMediaKind(type.kind);
+  }
 }
 
 export function fieldType(type: Type, name: string): Type | undefined {
@@ -199,16 +224,203 @@ export function validate(type: Type, value: unknown, mode: Mode, path = "$"): Va
       return issues.length ? { ok: false, issues } : success(items);
     }
     case "union": {
+      const kinds = type.members.map(member => member.kind).filter(isMediaKind);
+      if (kinds.length > 1 && ambiguousMedia(value))
+        return fail(`A MIME-less media url is ambiguous in ${kinds.join(" | ")}: add a mimeType or use a data: URL`);
       for (const member of type.members) {
         const result = validate(member, value, mode, path);
         if (result.ok) return result;
       }
+      // An optional media value (`image?`) explains why its descriptor was rejected.
+      const present = type.members.filter(member => member.kind !== "null");
+      if (value !== null && present.length === 1 && isMediaKind(present[0].kind)) return validate(present[0], value, mode, path);
       return fail("Does not match any member of the union");
     }
     case "literal": return value === type.value ? success(value) : fail(`Expected ${JSON.stringify(type.value)}`);
     case "number": return finite(value) ? success(value) : fail("Expected a finite number");
     case "null": return value === null ? success(value) : fail("Expected null");
     case "boolean": case "string": return typeof value === type.kind ? success(value) : fail(`Expected ${type.kind}`);
+    case "image": case "audio": case "video": case "pdf": {
+      const media = validateMedia(type.kind, value);
+      return media.ok ? success(media.value) : fail(media.message);
+    }
     default: return fail("Invalid type");
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Media descriptors
+
+/** A portable media value: a fetchable or `data:` URL, or inline base64 with its MIME type. */
+export type MediaValue =
+  | { url: string; mimeType?: string }
+  | { data: string; mimeType: string; filename?: string };
+
+const RESTRICTED_NAME = "[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*";
+const TOKEN = "[!#$%&'*+.^_`|~0-9A-Za-z-]+";
+const QUOTED = '"(?:[\\t \\x21\\x23-\\x5b\\x5d-\\x7e]|\\\\[\\t \\x21-\\x7e])*"';
+/** `type/subtype` (RFC 6838 restricted names), then `; name=value` parameters whose values are
+ * RFC 9110 tokens or quoted strings, with optional spaces or tabs around each `;`. */
+const MIME = new RegExp(`^(${RESTRICTED_NAME}/${RESTRICTED_NAME})(?:[ \\t]*;[ \\t]*${TOKEN}=(?:${TOKEN}|${QUOTED}))*$`);
+const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/** The lowercased `type/subtype` of a well-formed MIME type, or undefined when any part,
+ * parameters included, is malformed. */
+export function mimeEssence(mime: string): string | undefined {
+  return MIME.exec(mime)?.[1].toLowerCase();
+}
+
+/** Canonical, padded base64 of at least one byte: a length divisible by four, only the base64
+ * alphabet, at most two trailing `=`, and zero bits in any unused tail of the last character. */
+export function isBase64(text: string): boolean {
+  if (!text.length || text.length % 4) return false;
+  const pad = text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0;
+  const body = text.slice(0, text.length - pad);
+  if (!/^[A-Za-z0-9+/]+$/.test(body)) return false;
+  return !pad || (BASE64_ALPHABET.indexOf(body[body.length - 1]) & (pad === 2 ? 0x0f : 0x03)) === 0;
+}
+
+// Controls, spaces, and Unicode whitespace never appear in a fetchable URL.
+const URL_FORBIDDEN = /[\u0000-\u0020\u007f-\u009f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/;
+const REG_NAME = /^[A-Za-z0-9\-._~%\u0080-\uffff]+$/;
+const asciiLower = (text: string) => text.replace(/[A-Z]+/g, upper => upper.toLowerCase());
+
+function isIpv4(text: string): boolean {
+  const parts = text.split(".");
+  return parts.length === 4 && parts.every(p => /^(?:0|[1-9][0-9]{0,2})$/.test(p) && Number(p) <= 255);
+}
+
+function isIpv6(text: string): boolean {
+  const pieces = text.split("::");
+  if (pieces.length > 2) return false;
+  const parseSide = (side: string, allowV4: boolean): number | undefined => {
+    if (!side) return 0;
+    const groups = side.split(":");
+    let count = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const g = groups[i];
+      if (allowV4 && i === groups.length - 1 && g.includes(".")) {
+        if (!isIpv4(g)) return undefined;
+        count += 2;
+      } else if (/^[0-9A-Fa-f]{1,4}$/.test(g)) count += 1;
+      else return undefined;
+    }
+    return count;
+  };
+  if (pieces.length === 1) return parseSide(pieces[0], true) === 8;
+  const left = parseSide(pieces[0], false);
+  const right = parseSide(pieces[1], true);
+  return left !== undefined && right !== undefined && left + right < 8;
+}
+
+const HOST_FORBIDDEN_BYTE = new Set([..."#%/:<>?@[\\]^|"].map(c => c.charCodeAt(0)));
+const UTF8_STRICT = new TextDecoder("utf-8", { fatal: true });
+function validHostEscapes(host: string): boolean {
+  let i = 0;
+  while (i < host.length) {
+    if (host[i] !== "%") { i++; continue; }
+    const run: number[] = [];
+    while (i < host.length && host[i] === "%") {
+      const hex = host.slice(i + 1, i + 3);
+      if (!/^[0-9A-Fa-f]{2}$/.test(hex)) return false;
+      const byte = parseInt(hex, 16);
+      if (byte <= 0x20 || byte === 0x7f || HOST_FORBIDDEN_BYTE.has(byte)) return false;
+      run.push(byte);
+      i += 3;
+    }
+    try { UTF8_STRICT.decode(Uint8Array.from(run)); } catch { return false; }
+  }
+  return true;
+}
+
+/** The scheme and host of a strict `http(s)://` URL, or undefined when the URL is malformed:
+ * forbidden characters anywhere, an empty or invalid host, or a non-numeric/out-of-range port. */
+export function httpUrl(url: string): { scheme: "http" | "https"; host: string } | undefined {
+  const scheme = /^(https?):\/\//i.exec(url);
+  if (!scheme || URL_FORBIDDEN.test(url)) return undefined;
+  const rest = url.slice(scheme[0].length);
+  const end = rest.search(/[/?#\\]/);
+  const authority = end < 0 ? rest : rest.slice(0, end);
+  const hostPort = authority.slice(authority.lastIndexOf("@") + 1);
+  let host: string, port: string;
+  if (hostPort.startsWith("[")) {
+    const close = hostPort.indexOf("]");
+    host = hostPort.slice(0, close + 1);
+    port = hostPort.slice(close + 1);
+    if (close < 0 || !isIpv6(host.slice(1, -1))) return undefined;
+  } else {
+    const colon = hostPort.indexOf(":");
+    host = colon < 0 ? hostPort : hostPort.slice(0, colon);
+    port = colon < 0 ? "" : hostPort.slice(colon);
+    if (!REG_NAME.test(host) || host.startsWith(".") || host.includes("..")
+      || !/[A-Za-z0-9\u0080-\uffff]/.test(host) || !validHostEscapes(host))
+      return undefined;
+  }
+  if (port && (!/^:[0-9]+$/.test(port) || Number(port.slice(1)) > 65535)) return undefined;
+  return { scheme: scheme[1].toLowerCase() as "http" | "https", host: asciiLower(host) };
+}
+
+/** Splits a `data:<mime>;base64,<payload>` URL. Undefined when `url` is not a data URL at all. */
+export function parseDataUrl(url: string): { mimeType: string; data: string } | null | undefined {
+  if (!/^data:/i.test(url)) return undefined;
+  const rest = url.slice(5);
+  const comma = rest.indexOf(",");
+  if (comma < 0) return null;
+  const header = rest.slice(0, comma), data = rest.slice(comma + 1);
+  if (!/;base64$/i.test(header)) return null;
+  return { mimeType: header.slice(0, -7), data };
+}
+
+/** A `{ url }` descriptor whose kind only the union's member order could decide. */
+function ambiguousMedia(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const present = (key: string) => own(value, key) && value[key] !== undefined;
+  return !present("mimeType") && !present("data") && typeof value.url === "string" && parseDataUrl(value.url) === undefined;
+}
+
+const MEDIA_MIME: Record<MediaKind, string> = { image: "image/*", audio: "audio/*", video: "video/*", pdf: "application/pdf" };
+export function mediaAccepts(kind: MediaKind, essence: string): boolean {
+  return kind === "pdf" ? essence === "application/pdf" : essence.startsWith(kind + "/");
+}
+
+/** Validates one media descriptor, returning a copy without unknown fields. */
+export function validateMedia(kind: MediaKind, value: unknown):
+  { ok: true; value: MediaValue } | { ok: false; message: string } {
+  const fail = (message: string) => ({ ok: false as const, message });
+  if (!isRecord(value)) return fail(`Expected ${kind} media: { url } or { data, mimeType }`);
+  const present = (key: string) => own(value, key) && value[key] !== undefined;
+  const hasUrl = present("url"), hasData = present("data");
+  if (hasUrl && hasData) return fail("Media takes url or data, not both");
+  if (!hasUrl && !hasData) return fail(`Expected ${kind} media: { url } or { data, mimeType }`);
+
+  let inferred: string | undefined;
+  if (hasUrl) {
+    const url = value.url;
+    const parsed = typeof url === "string" ? parseDataUrl(url) : null;
+    if (typeof url !== "string" || parsed === null || (parsed === undefined && !httpUrl(url))
+      || (parsed && !isBase64(parsed.data))) {
+      return fail("Media url must be http(s) or a base64 data URL");
+    }
+    if (parsed) {
+      inferred = mimeEssence(parsed.mimeType);
+      if (inferred === undefined) return fail("Invalid mimeType");
+    }
+  } else if (typeof value.data !== "string" || !isBase64(value.data)) {
+    return fail("Media data must be non-empty base64");
+  }
+
+  let mimeType: string | undefined;
+  if (present("mimeType")) {
+    if (typeof value.mimeType !== "string" || mimeEssence(value.mimeType) === undefined) return fail("Invalid mimeType");
+    mimeType = value.mimeType;
+  } else if (hasData) return fail("Media data needs a mimeType");
+  if (hasData && present("filename") && typeof value.filename !== "string") return fail("Media filename must be a string");
+
+  const essence = mimeType === undefined ? inferred : mimeEssence(mimeType)!;
+  if (inferred !== undefined && essence !== inferred) return fail("mimeType does not match the data URL");
+  if (essence !== undefined && !mediaAccepts(kind, essence)) return fail(`Expected ${MEDIA_MIME[kind]} media, got ${essence}`);
+
+  if (hasUrl) return { ok: true, value: { url: value.url as string, ...(mimeType === undefined ? {} : { mimeType }) } };
+  return { ok: true, value: { data: value.data as string, mimeType: mimeType!,
+    ...(present("filename") ? { filename: value.filename as string } : {}) } };
 }

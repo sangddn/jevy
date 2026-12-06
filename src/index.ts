@@ -27,5 +27,7 @@ export type {
   EscalateRequest, EscalationAdapter, EscalationResponse, HostedAdapterOptions, JudgmentAdapter,
   JudgmentQuestion, JudgmentRequest, JudgmentResponse, JudgmentUsage, ProviderMetadata,
 } from "./adapters/types.js";
+export { MEDIA_TOKENS, describeMedia, mediaPart, mediaUrl, splitMedia } from "./media.js";
+export type { MediaKind, MediaPart, MediaRef, MediaValue } from "./media.js";
 export { DEFAULT_PRICING } from "./pricing.js";
 export type { PricingRate, PricingTable } from "./pricing.js";

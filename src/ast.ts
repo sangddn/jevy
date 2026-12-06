@@ -6,7 +6,7 @@ export type Named = Located & { name: string };
 export type Entry<T> = Named & { value: T };
 
 export type TypeExpr = Located & (
-  | { kind: "string" | "number" | "boolean" }
+  | { kind: "string" | "number" | "boolean" | "image" | "audio" | "video" | "pdf" }
   | { kind: "literal"; value: string }
   | { kind: "alias"; name: string }
   | { kind: "array" | "optional"; item: TypeExpr }

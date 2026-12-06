@@ -192,3 +192,35 @@ test("diffFlows rejects legacy v0.1 baselines with redacted return outputs", asy
     baseline: { one: legacyTrace }, adapter: mockAdapter({}),
   })).rejects.toThrow(/redacted v0\.1 output/i);
 });
+
+test("retyping a { data, mimeType } record as image invalidates replay even though the state JSON is identical", async () => {
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const flow = (shot: string) => checked(`flow Shot 0.3.0 { model: "typesafe/jev-1.14" }
+input { shot: ${shot} }
+output { value: string }
+start -> look
+judge look {
+  state: [input.shot]
+  ok: bool { ask: "Is it ok?" }
+  on error -> return { value: "error" }
+  route { when ok -> return { value: "yes" } else -> return { value: "no" } }
+}`);
+  const before = flow("{ data: string, mimeType: string }"), after = flow("image");
+  const input = { shot: { data: PNG, mimeType: "image/png" } };
+  const { trace } = await runFlow(before, input, { adapter: mockAdapter({ judge: { look: { ok: { type: "bool", p: 0.9 } } } }) });
+  // Same runtime value, same projected state, same node spec: only the media refs differ.
+  const sameState = mockAdapter({ judge: { look: { ok: { type: "bool", p: 0.9 } } } });
+  await runFlow(after, input, { adapter: sameState });
+  expect(sameState.calls[0].state).toEqual({ shot: input.shot });
+  expect(sameState.calls[0].media).toEqual([{ kind: "image", path: ["shot"] }]);
+
+  const adapter = mockAdapter({ judge: { look: { ok: { type: "bool", p: 0.1 } } } });
+  const result = await diffFlows({ before, after, cases: [{ id: "one", input }], baseline: { one: trace }, adapter, key: outputKey });
+  expect(result.liveCalls).toBe(1);
+  expect(adapter.calls).toHaveLength(1);
+  expect(adapter.calls[0].media).toEqual([{ kind: "image", path: ["shot"] }]);
+  expect(result.transitions).toEqual({ "yes→no": 1 });
+
+  const unchanged = mockAdapter({});
+  expect((await diffFlows({ before, after: before, cases: [{ id: "one", input }], baseline: { one: trace }, adapter: unchanged })).liveCalls).toBe(0);
+});

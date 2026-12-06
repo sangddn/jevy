@@ -2,7 +2,34 @@ import { get } from "../data.js";
 import { DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate } from "../pricing.js";
 import { openRouterEscalationAdapter } from "./escalation.js";
 import { bearer, endpoint, extractUsage, http, mapObservations, metadata, validateQuestions } from "./http.js";
-import type { HostedAdapterOptions, JudgmentAdapter } from "./types.js";
+import { mediaUrl, splitMedia, type MediaPart } from "../media.js";
+import { mimeEssence } from "../types.js";
+import { AdapterError, requireMedia, type HostedAdapterOptions, type JudgmentAdapter, type JudgmentRequest } from "./types.js";
+
+const JEV_IMAGE = new Set(["image/png", "image/jpeg", "image/jpg"]);
+const isJev = (model: string) => /^~?typesafe\/jev/i.test(model);
+
+/** Jev reads inline PNG and JPEG images only; other models routed through Decisions read any image. */
+function imagePart(model: string, part: MediaPart): object {
+  if (isJev(model)) {
+    if (part.data === undefined) throw new AdapterError("unsupported_media", `${model} reads inline PNG or JPEG images, not image URLs`);
+    const mime = mimeEssence(part.mimeType);
+    if (mime === undefined || !JEV_IMAGE.has(mime))
+      throw new AdapterError("unsupported_media", `${model} reads PNG or JPEG images, not ${mime ?? part.mimeType}`);
+    const canonical = mime === "image/jpg" ? "image/jpeg" : mime;
+    return { type: "image_url", image_url: { url: `data:${canonical};base64,${part.data}` } };
+  }
+  return { type: "image_url", image_url: { url: mediaUrl(part) } };
+}
+
+/** Decisions state: the JSON context as a plain string, then one `image_url` part per image. */
+function wireState(req: JudgmentRequest, model: string): unknown {
+  requireMedia("OpenRouter", req.media, ["image"]);
+  if (!req.media?.length || typeof req.state === "string") return req.state;
+  const { context, parts } = splitMedia(req.state, req.media);
+  const images = parts.map(part => imagePart(model, part));
+  return [...(context ? [JSON.stringify(context)] : []), ...images];
+}
 
 export interface OpenRouterOptions extends HostedAdapterOptions {
   referer?: string;
@@ -35,10 +62,11 @@ export function openRouterAdapter(options: OpenRouterOptions): JudgmentAdapter {
     escalate: chat.escalate,
     async judge(req) {
       const model = req.model ?? defaultModel;
+      const state = wireState(req, model);
       const questions = Object.fromEntries(validateQuestions(req, Number.MAX_SAFE_INTEGER).map(([key, q]) =>
         [key, q.type === "bool" ? { ...q, type: "noul" } : q]));
       const body = await post(url, {
-        model, state: req.state, questions, provider: { data_collection: req.dataCollection },
+        model, state, questions, provider: { data_collection: req.dataCollection },
         ...(req.sessionId === undefined ? {} : { session_id: req.sessionId }),
       }, req.signal);
       return { ...metadata(body, provider, model, extractUsage(get(body, "usage"), "decisions",

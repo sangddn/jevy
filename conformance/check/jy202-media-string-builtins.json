@@ -1,0 +1,32 @@
+{
+  "description": "String built-ins reject media",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string }\nstart -> a\nguard a { when starts_with(input.voice, \"a\") or ends_with(\"a\", input.note) or lower(input.clip) == \"x\" -> return { value: \"x\" } else -> return { value: \"y\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "starts_with does not accept media values",
+        "span": {
+          "line": 13,
+          "col": 28,
+          "endLine": 13,
+          "endCol": 39
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY202",
+        "message": "lower does not accept media values",
+        "span": {
+          "line": 13,
+          "col": 85,
+          "endLine": 13,
+          "endCol": 95
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

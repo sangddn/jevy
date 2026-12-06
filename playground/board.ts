@@ -8,7 +8,7 @@ import { inputReads, visitExpr } from "../src/expr.js";
 import { normalize, passesThresholds } from "../src/normalize.js";
 import type { ExecutionTrace, TraceStep } from "../src/runtime.js";
 import { describeExpr } from "../src/trace.js";
-import { members, type ResolvedField, type Type } from "../src/types.js";
+import { containsMedia, isMediaKind, members, parseDataUrl, validateMedia, type MediaKind, type MediaValue, type ResolvedField, type Type } from "../src/types.js";
 
 type Decision = Extract<CompiledNode, { kind: "guard" | "judge" | "escalate" }>;
 type Step = Extract<TraceStep, { kind: "guard" | "judge" | "escalate" }>;
@@ -302,6 +302,117 @@ function fitWidth(input: HTMLInputElement, text: string) {
 
 interface Control { el: HTMLElement; wide?: boolean; update(value: unknown): void }
 
+// ── Media inputs: a local file picker with a thumbnail or file pill ─────────
+
+const MEDIA_ACCEPT: Record<MediaKind, string> = { image: "image/*", audio: "audio/*", video: "video/*", pdf: "application/pdf,.pdf" };
+const MEDIA_GLYPH: Record<MediaKind, string> = {
+  image: `<rect x="2.25" y="3.25" width="11.5" height="9.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>` +
+    `<circle cx="6" cy="6.6" r="1.1" fill="currentColor"/><path d="M3 11.5 6.6 8.6l2.2 1.8 1.7-1.3 2.6 2.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>`,
+  audio: `<path d="M3 6.5v3M5.5 4.5v7M8 2.75v10.5M10.5 5v6M13 7v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>`,
+  video: `<rect x="1.75" y="3.75" width="9" height="8.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/>` +
+    `<path d="m10.75 7 3.5-2v6l-3.5-2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>`,
+  pdf: `<path d="M4 1.75h5l3 3v9.5H4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>` +
+    `<path d="M9 1.75v3h3M6 8.5h4M6 11h4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>`,
+};
+const PLUS = `<path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`;
+const CROSS = `<path d="M5 5l6 6M11 5l-6 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>`;
+// Picked media lives only in the page for this session (never in local storage), so keep files small.
+const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
+
+function mediaKindOf(type: Type): { kind: MediaKind; many: boolean } | undefined {
+  const rest = members(type).filter(p => p.kind !== "null");
+  if (rest.length !== 1) return undefined;
+  const [only] = rest;
+  if (isMediaKind(only.kind)) return { kind: only.kind, many: false };
+  const items = only.kind === "array" ? members(only.item) : [];
+  return items.length === 1 && isMediaKind(items[0].kind) ? { kind: items[0].kind, many: true } : undefined;
+}
+
+function readMedia(kind: MediaKind, file: File): Promise<MediaValue | undefined> {
+  if (file.size > MAX_MEDIA_BYTES) return Promise.resolve(undefined);
+  return new Promise(resolve => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(undefined);
+    reader.onload = () => {
+      const url = String(reader.result ?? "");
+      const data = url.slice(url.indexOf(",") + 1);
+      const value = { data, mimeType: file.type || (kind === "pdf" ? "application/pdf" : ""), filename: file.name };
+      resolve(validateMedia(kind, value).ok ? value : undefined);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function mediaBytes(data: string): number {
+  return Math.floor(data.length * 3 / 4) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+}
+const humanSize = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+
+function mediaPill(kind: MediaKind, value: MediaValue, remove?: () => void): HTMLElement {
+  const inline = "data" in value ? { mimeType: value.mimeType, data: value.data } : parseDataUrl(value.url) ?? undefined;
+  const thumb = kind === "image" && inline
+    ? Object.assign(el("img", "media-thumb"), { src: `data:${inline.mimeType};base64,${inline.data}`, alt: "", decoding: "async" })
+    : el("span", "media-glyph", icon(MEDIA_GLYPH[kind], 14));
+  let label: string = kind, meta = "";
+  if ("data" in value) { label = value.filename ?? kind; meta = humanSize(mediaBytes(value.data)); }
+  else if (inline) meta = humanSize(mediaBytes(inline.data));
+  else {
+    try {
+      const url = new URL(value.url);
+      label = decodeURIComponent(url.pathname.split("/").filter(Boolean).at(-1) ?? url.host) || url.host;
+      meta = url.host;
+    } catch { label = value.url; }
+  }
+  const pill = el("span", `media-pill k-${kind}`, thumb, el("span", "media-name", label), ...(meta ? [el("span", "media-meta", meta)] : []));
+  pill.title = "data" in value || inline ? `${label} · ${inline?.mimeType ?? ""}` : value.url;
+  if (remove) {
+    const x = el("button", "chip-x", icon(CROSS, 10));
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove ${label}`);
+    x.addEventListener("click", remove);
+    pill.append(x);
+  }
+  return pill;
+}
+
+function mediaControl(name: string, kind: MediaKind, nullable: boolean, many: boolean, set: (value: unknown) => void): Control {
+  const box = el("span", "media");
+  const file = el("input", "media-file");
+  file.type = "file";
+  file.accept = MEDIA_ACCEPT[kind];
+  file.multiple = many;
+  file.tabIndex = -1;
+  file.setAttribute("aria-hidden", "true");
+  const pick = el("button", "media-pick", icon(PLUS, 11), el("span", ""));
+  pick.type = "button";
+  pick.addEventListener("click", () => file.click());
+  let current: unknown;
+  file.addEventListener("change", async () => {
+    const picked = await Promise.all(Array.from(file.files ?? [], f => readMedia(kind, f)));
+    file.value = "";
+    const good = picked.filter((v): v is MediaValue => v !== undefined);
+    box.classList.toggle("bad", good.length < picked.length);
+    if (!good.length) return;
+    set(many ? [...(Array.isArray(current) ? current : []), ...good] : good[0]);
+  });
+  const draw = () => {
+    const items = many ? (Array.isArray(current) ? current : []) : current == null ? [] : [current];
+    const pills = items.map((item, i) => validateMedia(kind, item).ok
+      ? mediaPill(kind, item as MediaValue, many ? () => set(items.filter((_, j) => j !== i))
+        : nullable ? () => set(null) : undefined)
+      : el("span", "media-pill bad", el("span", "media-name", `invalid ${kind}`)));
+    pick.setAttribute("aria-label", `${items.length && !many ? "Replace" : "Choose"} ${name}`);
+    pick.lastElementChild!.textContent = many ? (items.length ? "Add" : `Add ${kind}s`) : items.length ? "Replace" : `Choose ${kind}`;
+    const empty = !items.length && !many ? [el("span", "media-empty", "none")] : [];
+    box.replaceChildren(...pills, ...empty, pick, file);
+  };
+  return { el: box, wide: true, update(v) {
+    if (v === current && box.childElementCount) return;
+    current = v;
+    draw();
+  } };
+}
+
 function control(name: string, type: Type, set: (value: unknown) => void): Control {
   const parts = members(type);
   const nullable = parts.some(p => p.kind === "null");
@@ -309,6 +420,8 @@ function control(name: string, type: Type, set: (value: unknown) => void): Contr
   const only = rest.length === 1 ? rest[0] : undefined;
   const focused = (node: Element) => document.activeElement === node;
 
+  const media = mediaKindOf(type);
+  if (media) return mediaControl(name, media.kind, nullable, media.many, set);
   if (rest.length && rest.every(p => p.kind === "literal")) {
     const select = el("select", "lsel");
     select.setAttribute("aria-label", name);
@@ -569,7 +682,7 @@ export function createBoard(root: HTMLElement) {
     if (!fields.length) sections.push(header("input", "", dice), el("div", "q-body empty", "Nothing reaches the model."));
     card.append(...sections);
     ups.push(() => {
-      const chars = fields.reduce((a, f) => a + String(host.input[f.name] ?? "").length, 0);
+      const chars = fields.reduce((a, f) => a + (containsMedia(f.type) ? 40 : String(host.input[f.name] ?? "").length), 0);
       card.dataset.size = chars <= 110 ? "xl" : chars <= 240 ? "l" : "m";
     });
     return card;

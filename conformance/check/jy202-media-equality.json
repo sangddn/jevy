@@ -1,0 +1,32 @@
+{
+  "description": "Media compares only with null",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string }\nstart -> a\nguard a { when input.doc != null and (input.doc == input.doc or input.note != input.doc) -> return { value: \"x\" } else -> return { value: \"y\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "Media values can only be compared with null",
+        "span": {
+          "line": 13,
+          "col": 39,
+          "endLine": 13,
+          "endCol": 61
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY202",
+        "message": "Media values can only be compared with null",
+        "span": {
+          "line": 13,
+          "col": 65,
+          "endLine": 13,
+          "endCol": 88
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

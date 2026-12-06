@@ -40,6 +40,7 @@ async function emit(dir, name, value) {
 // Shared sources, mirroring test/support.ts so fixtures track the reference test suite.
 const catalog = [
   ["support-triage", "support"], ["inbox-triage", "inbox"], ["pr-review-gate", "pr"], ["pager-router", "pager"],
+  ["claim-review", "claim"],
 ];
 const examples = Object.fromEntries(await Promise.all(catalog.map(async ([file, prefix]) => [file, {
   file, source: await read(`examples/${file}.jevy`),
@@ -287,6 +288,45 @@ check("escalate-scalar-output", "Escalating a scalar output prices the { value }
 check("escalate-scalar-then", "An explicit scalar returns type flows through then", scalarEscalation.replace("returns: output", "returns: string").replace("on error", 'then -> return "red" on error'));
 check("block-string-and-escapes", "Block strings dedent and escapes decode", simple.replace('"Pick a lane."', '"""\n    First \\u{1F680}\n      nested\n\n    Last\n  """'));
 
+// Media primitives: input/state-only, opaque, and null-narrowable.
+const mediaFlow = (body, input = "photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string") => `${header}
+type Evidence = { shot: image, clip: video? }
+input {
+  ${input}
+}
+output { value: string }
+start -> a
+${body}`;
+const mediaGuard = test => mediaFlow(`guard a { when ${test} -> return { value: "x" } else -> return { value: "y" } }`);
+check("media-types", "image, audio, video, and pdf parse in inputs, aliases, arrays, and optionals, and project into state",
+  mediaFlow(`guard a {
+  when input.photo != null and len(input.photos) > 0 -> look
+  when input.doc == null -> return { value: "no document" }
+  else -> look
+}
+judge look {
+  state: { photo: input.photo, all: input.photos, doc: input.doc, clip: input.clip, voice: input.voice,
+    evidence: input.evidence, note: input.note }
+  ok: bool { ask: "Does the evidence agree?" default: false }
+  route { when ok -> return { value: "agree" } else -> return { value: "disagree" } }
+}`, "photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  evidence: Evidence\n  note: string"));
+check("jy204-media-output", "Outputs stay pure JSON: no media types", mediaFlow('leaf a { return { value: "x" } }')
+  .replace("output { value: string }", "output { value: string shot: image? }"));
+check("jy204-media-scalar-output", "A media scalar output is rejected", mediaFlow("leaf a { return input.note }")
+  .replace("output { value: string }", "output: pdf"));
+check("jy204-media-escalate-returns", "Escalation returns cannot contain media", mediaFlow(
+  'escalate a { state: [input.note] ask: "x" returns: Evidence[] then -> return { value: "x" } on error -> return { value: "y" } }'));
+check("jy204-media-default", "Media inputs take no default, not even null", mediaFlow('leaf a { return { value: "x" } }', "photo: image? = null\n  doc: pdf = \"x\""));
+check("jy204-media-return", "Media cannot flow into an output", mediaFlow("leaf a { return { value: input.photo ?? input.note } }"));
+check("jy202-media-field", "Media values have no fields", mediaGuard('input.photo != null and input.photo.url == "x"'));
+check("jy202-media-order", "Media values cannot be ordered", mediaGuard("input.photo != null and input.photo >= input.photo"));
+check("jy202-media-equality", "Media compares only with null", mediaGuard('input.doc != null and (input.doc == input.doc or input.note != input.doc)'));
+check("jy202-media-membership", "Media values cannot be tested for membership", mediaGuard('"x" in input.photos'));
+check("jy202-media-string-builtins", "String built-ins reject media", mediaGuard('starts_with(input.voice, "a") or ends_with("a", input.note) or lower(input.clip) == "x"'));
+check("jy202-media-any-in", "any_in cannot compare media", mediaGuard("any_in(input.photos, input.photos)"));
+check("jy202-media-len", "len counts media lists, not one media value", mediaGuard("len(input.photos) > 0 and len(input.photo) > 0"));
+check("jy202-media-optional-field", "Optional media reports that media has no fields before narrowing", mediaGuard('input.photo.url == "x"'));
+
 for (const { name, description, source, policy } of checks) {
   const expected = plain(policy === undefined ? checkFlow(source) : checkFlow(source, policy));
   await emit("check", name, { description, source, ...(policy === undefined ? {} : { policy }), expected });
@@ -399,8 +439,9 @@ async function evalCase(source, name, input, script, options = {}) {
     else if (error instanceof FlowExecutionError) expected = { error: { kind: "execution", message: error.message, code: error.code, nodeId: error.nodeId } };
     else throw error;
   }
+  const requestMedia = Object.fromEntries(adapter.calls.filter(call => call.media).map(call => [call.nodeId, plain(call.media)]));
   return { name, input, ...(Object.keys(options).length ? { options } : {}),
-    responses: responsesFor(script, flow.nodes), expected };
+    responses: responsesFor(script, flow.nodes), ...(Object.keys(requestMedia).length ? { requestMedia } : {}), expected };
 }
 
 const evalFiles = [];
@@ -468,6 +509,29 @@ evalFiles.push(["pager-router", pager.source, [
   ].map(([name, input, overrides]) => [name, input, { judge: { read_alert: { ...pagerAnswers, ...overrides } } }]),
 ]]);
 
+const claim = examples["claim-review"];
+const claimAnswers = claim.script.judge.evidence;
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+evalFiles.push(["claim-review", claim.source, [
+  ["public fixture", {}, claim.script],
+  ["public fixture with projected state", {}, claim.script, { includeState: true }],
+  ["inactive policy denies without the model", { policy_active: false }, {}],
+  ["missing photo goes to a person", { damage_photo: null }, {}],
+  ["omitted invoice goes to a person", { invoice: undefined }, {}],
+  ["inline data URL photo", { damage_photo: { url: `data:image/png;base64,${PNG}` } }, claim.script, { includeState: true }],
+  ...[
+    ["altered evidence", { looks_altered: bool(0.92) }, {}],
+    ["no visible damage", { damage_shown: bool(0.04) }, {}],
+    ["uncertain invoice", { item_on_invoice: bool(0.6) }, {}],
+    ["claim above the instant cap", {}, { claim_cents: 50001 }],
+  ].map(([name, overrides, input]) => [name, input, { judge: { evidence: { ...claimAnswers, ...overrides } } }]),
+  ["provider without PDF support fails closed", {}, { judge: { evidence: new AdapterError("unsupported_media") } }],
+  ["photo with a PDF MIME type", { damage_photo: { data: PNG, mimeType: "application/pdf" } }, {}],
+  ["invoice without base64 data", { invoice: { data: "not base64", mimeType: "application/pdf" } }, {}],
+  ["invoice with both url and data", { invoice: { url: "https://example.com/i.pdf", data: PNG, mimeType: "application/pdf" } }, {}],
+  ["mismatched data URL MIME type", { damage_photo: { url: `data:image/png;base64,${PNG}`, mimeType: "image/gif" } }, {}],
+]]);
+
 for (const [file, source, rows] of evalFiles) {
   const base = examples[file].input;
   const cases = [];
@@ -529,6 +593,57 @@ const edges = [
     ["an unwrapped record union is a schema violation", { x: "a" }, { escalate: { decide_payment: { value: "card" } } }],
   ]],
 ];
+const mediaEdge = `flow Media 0.3.0 { max_state_tokens: 2600 }
+type Shot = { label: string, shot: image }
+input { note: string shots: Shot[] clip: video? voice: audio? scan: pdf? either: (image | pdf)? }
+output { value: string }
+start -> look
+judge look {
+  state: { note: input.note, shots: input.shots, clip: input.clip, extra: [input.voice, input.scan], either: input.either }
+  ok: bool { ask: "Does it agree?" }
+  on error -> return { value: "error" }
+  route { when ok -> return { value: "agree" } else -> return { value: "disagree" } }
+}
+`;
+const big = "A".repeat(3000);
+const signed = "https://user:secret@CDN.Example.com:8443/front.jpg?X-Amz-Signature=deadbeef&X-Amz-Credential=key#frag";
+edges.push(["media", mediaEdge, [
+  ["nested media paths, summaries, and reference tokens", {
+    note: "two angles", shots: [{ label: "front", shot: { url: signed } },
+      { label: "back", shot: { data: big, mimeType: "image/webp", filename: "back.webp" } }],
+    clip: { url: `data:video/mp4;base64,${PNG}` }, voice: null, scan: { data: PNG, mimeType: "application/pdf" },
+    either: { url: "https://example.com/e.png?token=t", mimeType: "image/png; name=\"e.png\"" },
+  }, { judge: { look: { ok: bool(0.9) } } }, { includeState: true }],
+  ["array literals keep each element's media kind", {
+    note: "x", shots: [], voice: { url: "https://example.com/v" }, scan: { url: "https://example.com/s" },
+  }, { judge: { look: { ok: bool(0.9) } } }, { includeState: true }],
+  ["a MIME-less URL in a mixed media union is rejected as ambiguous", {
+    note: "x", shots: [], either: { url: "https://example.com/scan" },
+  }, {}],
+  ["a data URL settles the kind in a mixed media union", {
+    note: "x", shots: [], either: { url: `data:application/pdf;base64,${PNG}` },
+  }, { judge: { look: { ok: bool(0.2) } } }, { includeState: true }],
+  ["reference tokens can exceed max_state_tokens", {
+    note: "x", shots: [1, 2, 3, 4].map(i => ({ label: String(i), shot: { url: `https://example.com/${i}.jpg` } })),
+    clip: { url: "https://example.com/c.mp4" }, either: { url: "https://example.com/s.pdf", mimeType: "application/pdf" },
+  }, {}, { includeState: true }],
+  ["megabyte payloads are summarized, never copied into the trace", {
+    note: "x", shots: [], voice: { data: "A".repeat(1_500_000), mimeType: "audio/wav" }, either: { data: PNG, mimeType: "image/png" },
+  }, { judge: { look: { ok: bool(0.9) } } }, { includeState: true }],
+  ["base64 must be canonical and padded", {
+    note: "x", shots: [{ label: "a", shot: { data: "A", mimeType: "image/png" } }, { label: "b", shot: { data: "AB==", mimeType: "image/png" } },
+      { label: "c", shot: { url: "data:image/png;base64,AAAA AAAA" } }],
+  }, {}],
+  ["URLs need a valid host and no whitespace", {
+    note: "x", shots: [{ label: "a", shot: { url: "https:// " } }, { label: "b", shot: { url: "https://exa mple.com/a.png" } },
+      { label: "c", shot: { url: "https://user@:80/a.png" } }],
+    clip: { url: "https://example.com:port/c.mp4" },
+  }, {}],
+  ["MIME parameters must be tokens or quoted strings", {
+    note: "x", shots: [], voice: { data: PNG, mimeType: "audio/webm; codecs" }, scan: { data: PNG, mimeType: "application/pdf; x=\"open" },
+    clip: { url: `data:video/mp4;junk;base64,${PNG}` },
+  }, {}],
+]]);
 for (const [file, source, rows] of edges) {
   const cases = [];
   for (const [name, input, script, options] of rows) cases.push(await evalCase(source, name, input, script, options));

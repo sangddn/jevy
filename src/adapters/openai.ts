@@ -2,7 +2,19 @@ import { get } from "../data.js";
 import { normalize } from "../normalize.js";
 import { DEFAULT_OPENAI_MODEL, DEFAULT_PRICING, findRate } from "../pricing.js";
 import { bearer, endpoint, extractUsage, http, metadata, rejectUnsupportedDataCollection, validateQuestions } from "./http.js";
-import { AdapterError, type HostedAdapterOptions, type JudgmentAdapter, type JudgmentQuestion } from "./types.js";
+import { mediaUrl, splitMedia } from "../media.js";
+import { AdapterError, requireMedia, type HostedAdapterOptions, type JudgmentAdapter, type JudgmentQuestion, type JudgmentRequest } from "./types.js";
+
+/** The Decisions API reads text, JSON, and images: JSON context as `input_json`, then `input_image` parts.
+ * PDFs, audio, and video fail closed before any request. */
+function wireInput(req: JudgmentRequest): unknown {
+  requireMedia("OpenAI", req.media, ["image"]);
+  if (typeof req.state === "string") return req.state;
+  if (!req.media?.length) return [{ role: "user", content: [{ type: "input_json", data: req.state }] }];
+  const { context, parts } = splitMedia(req.state, req.media);
+  return [{ role: "user", content: [...(context ? [{ type: "input_json", data: context }] : []),
+    ...parts.map(part => ({ type: "input_image", image_url: mediaUrl(part) }))] }];
+}
 
 const refusalReasons = new Set(["content_filter", "safety", "refusal"]);
 
@@ -36,6 +48,7 @@ export function openAIAdapter(options: HostedAdapterOptions): JudgmentAdapter {
   return {
     provider, defaultModel,
     async judge(req) {
+      const input = wireInput(req);
       rejectUnsupportedDataCollection(req);
       const model = req.model ?? defaultModel;
       const entries = validateQuestions(req, 400, 10);
@@ -47,8 +60,6 @@ export function openAIAdapter(options: HostedAdapterOptions): JudgmentAdapter {
         return { type: "score", name, instructions: q.instructions,
           levels: q.criteria.map((description, i) => ({ label: String(i), description })) };
       });
-      const input = typeof req.state === "string" ? req.state
-        : [{ role: "user", content: [{ type: "input_json", data: req.state }] }];
       const body = await post(url, { model, input, questions }, req.signal);
       if (body.status !== "completed") {
         const reason = get(get(body, "incomplete_details"), "reason");

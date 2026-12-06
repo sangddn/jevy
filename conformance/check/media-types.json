@@ -1,0 +1,19 @@
+{
+  "description": "image, audio, video, and pdf parse in inputs, aliases, arrays, and optionals, and project into state",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  evidence: Evidence\n  note: string\n}\noutput { value: string }\nstart -> a\nguard a {\n  when input.photo != null and len(input.photos) > 0 -> look\n  when input.doc == null -> return { value: \"no document\" }\n  else -> look\n}\njudge look {\n  state: { photo: input.photo, all: input.photos, doc: input.doc, clip: input.clip, voice: input.voice,\n    evidence: input.evidence, note: input.note }\n  ok: bool { ask: \"Does the evidence agree?\" default: false }\n  route { when ok -> return { value: \"agree\" } else -> return { value: \"disagree\" } }\n}",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.00008694000000000002,
+      "worstCaseLatencyMs": 273,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 2
+    }
+  }
+}

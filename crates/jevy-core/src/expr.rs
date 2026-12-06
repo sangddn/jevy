@@ -207,7 +207,35 @@ fn valid_domain_list(expr: &Expr, item: &Ty, scope: &Scope) -> bool {
     })
 }
 
-/// Infers the type of `expr`, reporting `JY2xx` diagnostics as the reference does.
+/// The media shape of a state expression whose static type is `ty`. Array/record literals and `??`
+/// keep each branch's own shape instead of the joined union, so `[input.voice, input.scan]` and
+/// `input.photo ?? input.invoice` preserve their selected media kind.
+pub fn state_shape(expr: &Expr, ty: Ty, scope: &Scope) -> StateShape {
+    if !contains_media(&ty) {
+        return StateShape::Type(ty);
+    }
+    let shape = |item: &Expr| {
+        let mut quiet = Reporter { diagnostics: Vec::new() };
+        state_shape(item, infer(item, scope, &mut quiet, &Known::new()), scope)
+    };
+    match &expr.kind {
+        ExprKind::Array(items) => StateShape::Tuple(items.iter().map(shape).collect()),
+        ExprKind::Record(fields) => StateShape::Fields(fields.iter().map(|f| (f.name.clone(), shape(&f.value))).collect()),
+        ExprKind::Binary { op, left, right } if op == "??" => {
+            StateShape::Coalesce(Box::new(shape(left)), Box::new(shape(right)))
+        }
+        ExprKind::Field { base, name } if !matches!(&base.kind, ExprKind::Name(_)) => {
+            let base_shape = shape(base);
+            if matches!(&base_shape, StateShape::Type(t) if !matches!(&**t, Type::Union(_))) {
+                StateShape::Type(ty)
+            } else {
+                StateShape::Field(Box::new(base_shape), name.clone())
+            }
+        }
+        _ => StateShape::Type(ty),
+    }
+}
+
 pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known) -> Ty {
     let here = |reporter: &mut Reporter, code: &str, message: &str| {
         reporter.report(code, message, expr.span);
@@ -261,6 +289,9 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
             };
             if question.is_some_and(|q| name == "expected" && q.levels.is_none()) {
                 return here(reporter, "JY202", ".expected is only available on a score question");
+            }
+            if members(&base_ty).iter().any(|m| matches!(**m, Type::Media(_))) {
+                return here(reporter, "JY202", "Media values have no fields");
             }
             if has_null(&base_ty) {
                 return here(reporter, "JY203", "Narrow the optional record before accessing its fields");
@@ -319,6 +350,9 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                         false
                     })
                     .collect();
+                if checks[0] && checks[1] && !types.iter().any(scalar_invalid) && types.iter().any(contains_media) {
+                    return here(reporter, "JY202", "any_in cannot compare media values");
+                }
                 if checks[0]
                     && checks[1]
                     && !types.iter().any(scalar_invalid)
@@ -329,7 +363,11 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                 return boolean();
             }
             for (i, ty) in types.iter().enumerate() {
-                need(reporter, ty, &string(), &args[i]);
+                if contains_media(ty) {
+                    reporter.report("JY202", format!("{name} does not accept media values"), args[i].span);
+                } else {
+                    need(reporter, ty, &string(), &args[i]);
+                }
             }
             if name == "lower" {
                 string()
@@ -359,6 +397,20 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
             }
             if scalar_invalid(&a) || scalar_invalid(&b) {
                 return invalid();
+            }
+            if contains_media(&a) || contains_media(&b) {
+                let is_null = |e: &Expr| matches!(e.kind, ExprKind::Literal(Scalar::Null));
+                let eq = op == "==" || op == "!=";
+                if !eq || !(is_null(left) || is_null(right)) {
+                    let message = if eq {
+                        "Media values can only be compared with null"
+                    } else if op == "in" || op == "not in" {
+                        "Media values cannot be tested for membership"
+                    } else {
+                        "Media values cannot be ordered"
+                    };
+                    return here(reporter, "JY202", message);
+                }
             }
             if op == "in" || op == "not in" {
                 let null_safe = without_null(&b);

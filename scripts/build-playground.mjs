@@ -12,6 +12,7 @@ const catalog = [
   { id: "inbox", title: "Inbox Triage", file: "inbox-triage", fixture: "inbox" },
   { id: "pager", title: "Pager Router", file: "pager-router", fixture: "pager" },
   { id: "pr", title: "PR Review Gate", file: "pr-review-gate", fixture: "pr" },
+  { id: "claim", title: "Claim Review", file: "claim-review", fixture: "claim" },
 ];
 
 const examples = await Promise.all(catalog.map(async ({ id, title, file, fixture }) => ({

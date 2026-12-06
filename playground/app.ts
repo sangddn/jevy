@@ -5,6 +5,7 @@ import {
   renderFlowSvg, runFlow, type CompiledFlow, type CompiledQuestion, type Diagnostic, type ExecutionTrace,
   type JudgmentAdapter, type MockAnswer, type MockScript,
 } from "../src/index.js";
+import { isMediaKind, mediaAccepts, MEDIA_KINDS, mimeEssence, parseDataUrl, validate, type Type } from "../src/types.js";
 import { createBoard, optionKeys, type Host } from "./board.js";
 import { highlightLines } from "./highlight.js";
 import { FIXTURE_LABELS, MORE_SCENARIOS, RANDOM_POOLS } from "./scenarios.js";
@@ -97,6 +98,73 @@ function saveApiKey(provider: string, key: string) {
     if (key) localStorage.setItem(KEY_PREFIX + provider, key);
     else localStorage.removeItem(KEY_PREFIX + provider);
   } catch {}
+}
+
+// ── Picked files stay in this session ────────────────────────────────────
+// Inline media (`{ data, mimeType }` or a `data:` URL) that the page itself ships, in fixtures and
+// scenarios, may persist. Bytes from the file picker never reach localStorage: a reload drops them.
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const inlinePayload = (value: Record<string, unknown>): string | undefined =>
+  typeof value.data === "string" && typeof value.mimeType === "string" ? value.data
+    : typeof value.url === "string" && /^data:/i.test(value.url) ? value.url : undefined;
+function isMediaMimePayload(value: Record<string, unknown>): boolean {
+  const raw = typeof value.mimeType === "string" ? value.mimeType
+    : typeof value.url === "string" ? parseDataUrl(value.url)?.mimeType : undefined;
+  const essence = raw === undefined ? undefined : mimeEssence(raw);
+  return essence !== undefined && MEDIA_KINDS.some(kind => mediaAccepts(kind, essence));
+}
+
+function collectInline(value: unknown, into: Set<string>): Set<string> {
+  if (Array.isArray(value)) value.forEach(item => collectInline(item, into));
+  else if (isObject(value)) {
+    const payload = inlinePayload(value);
+    if (payload !== undefined) into.add(payload);
+    else Object.values(value).forEach(child => collectInline(child, into));
+  }
+  return into;
+}
+
+/** A copy of `value` without picked inline media bytes other than `shipped` ones, guided by the
+ * compiled input type so ordinary `{ data, mimeType }` records persist untouched. Dropped list items
+ * disappear; dropped fields are omitted, so an optional media input reloads as empty. */
+function withoutPickedMedia(value: unknown, shipped: ReadonlySet<string>, type?: Type): unknown {
+  if (type) {
+    if (isMediaKind(type.kind)) {
+      if (isObject(value)) {
+        const payload = inlinePayload(value);
+        if (payload !== undefined) return shipped.has(payload) ? value : undefined;
+      }
+      return value;
+    }
+    if (type.kind === "array" && Array.isArray(value))
+      return value.map(item => withoutPickedMedia(item, shipped, type.item)).filter(item => item !== undefined);
+    if (type.kind === "record" && isObject(value)) {
+      const fields = new Map(type.fields.map(field => [field.name, field.type]));
+      return Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
+        const kept = withoutPickedMedia(child, shipped, fields.get(key));
+        return kept === undefined ? [] : [[key, kept]];
+      }));
+    }
+    if (type.kind === "union") {
+      const member = type.members.find(m => validate(m, value, "input").ok);
+      if (member) return withoutPickedMedia(value, shipped, member);
+      if (isObject(value) && type.members.some(m => isMediaKind(m.kind))) {
+        const payload = inlinePayload(value);
+        if (payload !== undefined) return shipped.has(payload) ? value : undefined;
+      }
+      return value;
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(item => withoutPickedMedia(item, shipped)).filter(item => item !== undefined);
+  if (!isObject(value)) return value;
+  const payload = inlinePayload(value);
+  if (payload !== undefined && isMediaMimePayload(value)) return shipped.has(payload) ? value : undefined;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
+    const kept = withoutPickedMedia(child, shipped);
+    return kept === undefined ? [] : [[key, kept]];
+  }));
 }
 
 function flowTitleFromSource(src: string, fallback: string): string {
@@ -249,6 +317,9 @@ export function mount(builtInExamples: Example[]) {
 
   // ── Persist workspace locally ───────────────────────────────────────────
   let saveTimer: number | undefined;
+  const shipped = collectInline([builtInExamples.map(ex => ex.input), MORE_SCENARIOS, RANDOM_POOLS], new Set<string>());
+  const sessionOnly = (input: Record<string, unknown>, type?: Type) =>
+    withoutPickedMedia(input, shipped, type) as Record<string, unknown>;
   function persistWorkspace() {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
@@ -258,13 +329,14 @@ export function mount(builtInExamples: Example[]) {
         const src = st?.source ?? ex.source;
         const title = flowTitleFromSource(src, ex.title);
         ex.title = title;
-        return { id: ex.id, title, source: src, input: st?.input ?? ex.input, judge: st?.judge ?? (ex.script.judge as Answers ?? {}) };
+        const inputType = st?.flow?.input ?? (() => { const r = compileFlow(src); return r.ok ? r.flow.input : undefined; })();
+        return { id: ex.id, title, source: src, input: sessionOnly(st?.input ?? ex.input, inputType), judge: st?.judge ?? (ex.script.judge as Answers ?? {}) };
       });
       for (const ex of builtInExamples) {
         const st = states.get(ex.id);
         if (!st) continue;
         const edited = st.source !== ex.source || JSON.stringify(st.input) !== JSON.stringify(ex.input);
-        if (edited) edits[ex.id] = { source: st.source, input: st.input, judge: st.judge };
+        if (edited) edits[ex.id] = { source: st.source, input: sessionOnly(st.input, st.flow?.input), judge: st.judge };
         else delete edits[ex.id];
       }
       savedWs.edits = edits;

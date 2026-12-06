@@ -4,7 +4,7 @@
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, Reporter, Span};
 use crate::expr::indexmap_lite::IndexMap;
-use crate::expr::{infer, narrowed, visit_expr, Known, QuestionType, Scope};
+use crate::expr::{infer, narrowed, state_shape, visit_expr, Known, QuestionType, Scope};
 use crate::json::{get, num, number_to_string, object, stringify, to_precision, token_estimate};
 use crate::normalize::QuestionSpec;
 use crate::parser::parse_flow;
@@ -93,6 +93,8 @@ pub enum CompiledNode {
     Judge {
         model: Option<String>,
         state: Vec<Entry<Expr>>,
+        /// Media shape of each state entry, used to locate media values at runtime.
+        state_types: Vec<StateShape>,
         questions: Vec<CompiledQuestion>,
         uncertain: Option<Target>,
         error: Option<Target>,
@@ -101,6 +103,7 @@ pub enum CompiledNode {
     Escalate {
         model: Option<String>,
         state: Vec<Entry<Expr>>,
+        state_types: Vec<StateShape>,
         ask: String,
         answer: Ty,
         schema: Value,
@@ -410,6 +413,9 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
     let mut resolver = Resolver::new(&program.types, &mut ins.reporter);
     let input = resolver.record(&program.input, &mut ins.reporter);
     let output = resolver.resolve(&program.output, &mut ins.reporter);
+    if contains_media(&output) {
+        ins.report("JY204", "Output cannot contain media types", program.output.span);
+    }
 
     let input_scope = Scope { input: input.clone(), answer: None, questions: None };
     let none = Known::new();
@@ -436,9 +442,13 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
             _ => unreachable!(),
         };
         unique_names(state.iter().map(|e| (e.name.as_str(), e.span)), &mut ins.reporter, "JY009");
-        for item in state {
-            infer(&item.value, &input_scope, &mut ins.reporter, &none);
-        }
+        let state_types: Vec<StateShape> = state
+            .iter()
+            .map(|item| {
+                let ty = infer(&item.value, &input_scope, &mut ins.reporter, &none);
+                state_shape(&item.value, ty, &input_scope)
+            })
+            .collect();
 
         if let NodeKind::Escalate { model: node_model, ask, returns, max_output_tokens, then, error, .. } = &node.kind {
             ins.lint_prompt(ask);
@@ -460,6 +470,9 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
                 Some(returns) => resolver.resolve(returns, &mut ins.reporter),
                 None => output.clone(),
             };
+            if let Some(returns) = returns.as_ref().filter(|_| contains_media(&answer)) {
+                ins.report("JY204", "Escalation returns cannot contain media types", returns.span);
+            }
             if returns.is_some() && then.is_none() {
                 ins.report("JY204", "Omitting then requires returns: output", node.span);
             }
@@ -482,6 +495,7 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
                 CompiledNode::Escalate {
                     model: selected,
                     state: state.clone(),
+                    state_types,
                     ask: ask.value.clone(),
                     answer,
                     schema,
@@ -663,6 +677,7 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
             CompiledNode::Judge {
                 model: node_model.as_ref().map(|m| m.value.clone()).or_else(|| model.clone()),
                 state: state.clone(),
+                state_types,
                 questions: compiled_questions,
                 uncertain: uncertain.clone(),
                 error: error.clone(),

@@ -12,10 +12,10 @@ cargo test -p jevy-core --test conformance
 
 | Directory | Files | Cases | What it pins |
 | --- | --- | --- | --- |
-| `check/` | 83 | 83 | `checkFlow`: every diagnostic (code, severity, message, span) in order, plus worst-case analysis. Covers all 28 codes `JY001`–`JY502` and all four examples. |
-| `parse/` | 4 | 4 | `parseFlow`: the full AST of each example, spans included. |
+| `check/` | 98 | 98 | `checkFlow`: every diagnostic (code, severity, message, span) in order, plus worst-case analysis. Covers all 28 codes `JY001`–`JY502`, all five examples, and the media rules (`image`, `audio`, `video`, `pdf`). |
+| `parse/` | 5 | 5 | `parseFlow`: the full AST of each example, spans included. |
 | `normalize/` | 4 | 44 | `normalizeAnswer`: label, `p`, `confidence`, `margin`, `entropy`, `expected`, and every failure code. |
-| `eval/` | 12 | 66 | End-to-end runs: output plus the full trace (answers, rules, branches, costs) or the error. All four examples, plus edge semantics. |
+| `eval/` | 14 | 90 | End-to-end runs: output plus the full trace (answers, rules, branches, costs) or the error. All five examples, plus edge semantics, including strict media validation (canonical base64, URL hosts, MIME parameters, ambiguous mixed-kind unions), per-element media paths, host-only trace summaries, and reference token estimates. |
 
 ## Comparing
 
@@ -52,7 +52,8 @@ the provider omitted the answer (`missing_answer`). `expected` is `{ "answer": {
 
 `expected` is either `{ output, trace }` or `{ error: { kind, message, ... } }`, where `kind` is
 `input` (with `issues`) or `execution` (with `code` and `nodeId`). Case `options` extend the file
-`options`.
+`options`. A case whose requests carry media also lists `requestMedia: { "<nodeId>": [{ kind, path }] }`,
+the `media` refs each request must carry; a request without media omits the field.
 
 ## Driving an eval case
 

@@ -1,0 +1,21 @@
+{
+  "description": "len counts media lists, not one media value",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput { value: string }\nstart -> a\nguard a { when len(input.photos) > 0 and len(input.photo) > 0 -> return { value: \"x\" } else -> return { value: \"y\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "len expects a non-null string or list",
+        "span": {
+          "line": 13,
+          "col": 42,
+          "endLine": 13,
+          "endCol": 58
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

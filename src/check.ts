@@ -2,10 +2,10 @@ import { RESERVED, type Arm, type Entry, type Named, type Program, type Question
 import { PORTABLE_QUESTION_KEY, type JudgmentQuestion } from "./adapters/types.js";
 import { deepFreeze, tokenEstimate } from "./data.js";
 import { SyntaxDiagnostic, type Diagnostic, type Span } from "./diagnostics.js";
-import { infer, narrowed, visitExpr, type QuestionType, type Scope } from "./expr.js";
+import { infer, narrowed, stateShape, visitExpr, type QuestionType, type Scope } from "./expr.js";
 import { parseFlow } from "./parser.js";
 import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate, type PricingRate, type PricingTable } from "./pricing.js";
-import { BOOLEAN, NUMBER, emitSchema, escalationWire, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type Type } from "./types.js";
+import { BOOLEAN, NUMBER, containsMedia, emitSchema, escalationWire, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type StateShape, type Type } from "./types.js";
 
 export interface StaticAnalysis {
   maxJudgeCalls: number;
@@ -44,9 +44,12 @@ export type CompiledNode =
   | (Omit<Extract<RawNode, { kind: "judge" }>, "model" | "questions" | "opts"> & {
     model?: string;
     questions: CompiledQuestion[];
+    /** Media shapes of the state entries, present only when the node projects media. */
+    stateTypes?: StateShape[];
   })
   | (Omit<Extract<RawNode, { kind: "escalate" }>, "model" | "returns" | "maxOutputTokens" | "then"> & {
     model?: string;
+    stateTypes?: StateShape[];
     answer: Type;
     schema: object;
     maxOutputTokens: number;
@@ -181,6 +184,7 @@ function inspect(program: Program, policy: CompilePolicy) {
 
   const { resolve, record } = typeResolver(program.types, report);
   const input = record(program.input), output = resolve(program.output);
+  if (containsMedia(output)) report("JY204", "Output cannot contain media types", program.output.span);
   const inputScope: Scope = { input };
   function checkTargetType(target: Target, scope: Scope, known?: ReadonlySet<string>) {
     if (target.kind === "goto") return;
@@ -236,7 +240,10 @@ function inspect(program: Program, policy: CompilePolicy) {
     }
 
     uniqueNames(node.state, report, "JY009");
-    for (const item of node.state) infer(item.value, inputScope, report);
+    const stateTypes = node.state.map(item => infer(item.value, inputScope, report));
+    // Only flows that project media carry state types, so other compiled flows (and their hashes) are unchanged.
+    const media = stateTypes.some(containsMedia)
+      ? { stateTypes: node.state.map((item, i) => stateShape(item.value, stateTypes[i], inputScope)) } : {};
 
     if (node.kind === "escalate") {
       lintPrompt(node.ask);
@@ -245,6 +252,8 @@ function inspect(program: Program, policy: CompilePolicy) {
       setEstimate(node.name, selected ?? policy.escalationModel, "chat",
         node.model?.span ?? property(header, "escalate_model")?.span ?? node.span);
       const answer = node.returns ? resolve(node.returns) : output;
+      if (node.returns && containsMedia(answer))
+        report("JY204", "Escalation returns cannot contain media types", node.returns.span);
       if (node.returns && !node.then)
         report("JY204", "Omitting then requires returns: output", node.span);
       const then: Target = node.then ?? {
@@ -253,7 +262,7 @@ function inspect(program: Program, policy: CompilePolicy) {
       if (node.then || !node.returns) checkTargetType(then, { input, answer });
       checkTargetType(node.error, inputScope);
       const schema = diagnostics.some(d => d.severity === "error") ? {} : emitSchema(escalationWire(answer));
-      compiled.push([node.name, { ...node, model: selected, answer, schema, then,
+      compiled.push([node.name, { ...node, ...media, model: selected, answer, schema, then,
         maxOutputTokens: node.maxOutputTokens?.value ?? 256 }]);
       continue;
     }
@@ -343,7 +352,7 @@ function inspect(program: Program, policy: CompilePolicy) {
       }
       for (const item of branches) checkTargetType(item.value, scope);
     }
-    compiled.push([node.name, { ...node, model: node.model?.value ?? model, questions }]);
+    compiled.push([node.name, { ...node, ...media, model: node.model?.value ?? model, questions }]);
   }
 
   if (diagnostics.some(d => d.severity === "error")) return { diagnostics, flow: null };

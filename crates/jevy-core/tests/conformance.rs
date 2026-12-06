@@ -113,19 +113,49 @@ fn merged_options(fixture: &Value, case: &Value) -> Value {
     Value::Object(options)
 }
 
+/// Records a request's `media` refs by node ID, as the fixture's `requestMedia` lists them.
+fn note_media(seen: &mut Map<String, Value>, request: &Value) {
+    if let Some(media) = request.get("media") {
+        seen.insert(request["nodeId"].as_str().unwrap().to_owned(), media.clone());
+    }
+}
+
+/// `{ output, trace }` or `{ error }`, plus `requestMedia` when any request carried media.
+fn outcome(mut result: Value, seen: Map<String, Value>) -> Value {
+    if !seen.is_empty() {
+        result["requestMedia"] = Value::Object(seen);
+    }
+    result
+}
+
+fn expected_outcome(case: &Value) -> Value {
+    let mut expected = case["expected"].clone();
+    if let Some(media) = case.get("requestMedia") {
+        expected["requestMedia"] = media.clone();
+    }
+    expected
+}
+
 /// Drives a session the way a host would: look up the scripted response for each request.
 fn drive(source: &str, case: &Value, options: &Value) -> Value {
     let flow = compile(source, &CompilePolicy::default()).expect("eval fixtures compile");
     let mut session = Session::new(flow, &case["input"], SessionOptions::from_json(options));
     let mut step = session.step();
+    let mut seen = Map::new();
     loop {
         let node = match &step {
-            Step::NeedJudgment(request) => request.node_id.clone(),
-            Step::NeedEscalation(request) => request.node_id.clone(),
-            Step::Done { output, trace } => {
-                return serde_json::json!({ "output": output, "trace": trace.to_json() });
+            Step::NeedJudgment(request) => {
+                note_media(&mut seen, &request.to_json());
+                request.node_id.clone()
             }
-            Step::Failed(error) => return serde_json::json!({ "error": error.to_json() }),
+            Step::NeedEscalation(request) => {
+                note_media(&mut seen, &request.to_json());
+                request.node_id.clone()
+            }
+            Step::Done { output, trace } => {
+                return outcome(serde_json::json!({ "output": output, "trace": trace.to_json() }), seen);
+            }
+            Step::Failed(error) => return outcome(serde_json::json!({ "error": error.to_json() }), seen),
         };
         let response = case["responses"].get(&node).unwrap_or_else(|| panic!("{}: no scripted response for {node}", case["name"]));
         step = session.supply_json(response);
@@ -136,12 +166,14 @@ fn drive(source: &str, case: &Value, options: &Value) -> Value {
 fn drive_json(source: &str, case: &Value, options: &Value) -> Value {
     let mut envelope: Value =
         serde_json::from_str(&start_session_json(source, &case["input"].to_string(), Some(&options.to_string()))).unwrap();
+    let mut seen = Map::new();
     loop {
         let step = envelope["step"].clone();
         match step["status"].as_str().unwrap() {
-            "done" => return serde_json::json!({ "output": step["output"], "trace": step["trace"] }),
-            "failed" => return serde_json::json!({ "error": step["error"] }),
+            "done" => return outcome(serde_json::json!({ "output": step["output"], "trace": step["trace"] }), seen),
+            "failed" => return outcome(serde_json::json!({ "error": step["error"] }), seen),
             _ => {
+                note_media(&mut seen, &step["request"]);
                 let node = step["request"]["nodeId"].as_str().unwrap();
                 let response = &case["responses"][node];
                 envelope =
@@ -159,11 +191,12 @@ fn eval_fixtures() {
         for case in fixture["cases"].as_array().unwrap() {
             let options = merged_options(&fixture, case);
             let label = format!("{name} / {}", case["name"]);
-            match diff(&drive(source, case, &options), &case["expected"], "$") {
+            let expected = expected_outcome(case);
+            match diff(&drive(source, case, &options), &expected, "$") {
                 None => passed += 1,
                 Some(error) => failures.push(format!("{label}: {error}")),
             }
-            if let Some(error) = diff(&drive_json(source, case, &options), &case["expected"], "$") {
+            if let Some(error) = diff(&drive_json(source, case, &options), &expected, "$") {
                 failures.push(format!("{label} (JSON boundary): {error}"));
             }
         }

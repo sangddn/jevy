@@ -7,6 +7,7 @@ import { evaluate, type EvalScope } from "./expr.js";
 import { passesThresholds, type NormalizedAnswer, type Observation, type QuestionObservation } from "./normalize.js";
 import { JEVY_META } from "./meta.js";
 import { describeExpr } from "./trace.js";
+import { describeMedia, findMedia, replaceMedia, resolveState, stateTokens, type MediaRef } from "./media.js";
 import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate } from "./pricing.js";
 import { decodeEscalation, validate, type Issue } from "./types.js";
 
@@ -174,13 +175,28 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
     } else if (node.kind === "leaf") {
       selected = { branch: "return", target: node.target, scope };
     } else {
-      const state = Object.fromEntries(node.state.map(({ name, value }) => [name, evaluate(value, scope)]));
+      const state: Record<string, unknown> = {};
+      const media: MediaRef[] = [];
+      node.state.forEach(({ name, value }, i) => {
+        const shape = node.stateTypes?.[i];
+        if (shape) {
+          const resolved = resolveState(value, shape, scope);
+          state[name] = resolved.value;
+          findMedia(resolved.shape, resolved.value, [name], media);
+        } else {
+          state[name] = evaluate(value, scope);
+        }
+      });
       const skipped = options.signal?.aborted ? "aborted"
-        : tokenEstimate(JSON.stringify(state)) > flow.maxStateTokens ? "state_too_large" : undefined;
+        : stateTokens(state, media, tokenEstimate) > flow.maxStateTokens ? "state_too_large" : undefined;
+      // Traces summarize media (`<image image/png 42 KB>`) rather than copying base64 payloads.
+      const traced = options.includeState && !skipped
+        ? replaceMedia(state, media, (ref, value) => describeMedia(ref.kind, value)) as Record<string, unknown> : state;
       const projection = node.state.map(({ name, value }) => ({ name, expression: describeExpr(value),
-        ...(options.includeState && !skipped ? { value: structuredClone(state[name]) } : {}) }));
+        ...(options.includeState && !skipped ? { value: structuredClone(traced[name]) } : {}) }));
       const model = node.model ?? (node.kind === "judge" ? options.model : options.escalationModel);
-      const base = { nodeId, model, state, dataCollection: flow.dataCollection, signal: options.signal };
+      const base = { nodeId, model, state, dataCollection: flow.dataCollection, signal: options.signal,
+        ...(media.length ? { media } : {}) };
       if (node.kind === "judge") {
         const request: JudgmentRequest = { ...base, sessionId: options.sessionId,
           questions: Object.fromEntries(node.questions.map(q => [q.name, q.spec])) };
@@ -292,7 +308,9 @@ async function callHashes(call: Call): Promise<Hashes> {
   const stateSpec = call.node.state.map(({ name, value }) => [name, withoutSpans(value)]);
   const [nodeHash, stateHash] = await Promise.all([
     sha256({ kind: call.kind, model: call.request.model, provider: call.provider, ...(call.kind === "judge" ? { sessionId: call.request.sessionId } : {}), dataCollection: call.request.dataCollection, stateSpec, ...wire }),
-    sha256(call.request.state),
+    // Media refs say which values travel as media parts. A field retyped from a plain record to `image`
+    // projects identical JSON yet sends a different request, so it must not replay the old observation.
+    sha256(call.request.media ? { state: call.request.state, media: call.request.media } : call.request.state),
   ]);
   return { nodeHash, stateHash };
 }
@@ -352,7 +370,7 @@ async function liveResult(call: Call, options: RunOptions, hashes: Hashes): Prom
   } catch (error) {
     const errorCode = error instanceof AdapterError ? error.code
       : call.request.signal?.aborted ? "aborted" : "network";
-    if (errorCode === "invalid_request") attempted = false;
+    if (errorCode === "invalid_request" || errorCode === "unsupported_media") attempted = false;
     return call.kind === "judge"
       ? { ...metrics(), kind: call.kind, observations: dictionary<QuestionObservation>(), errorCode }
       : { ...metrics(), kind: call.kind, result: { errorCode } };

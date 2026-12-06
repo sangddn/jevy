@@ -29,6 +29,7 @@ Comments start with `//`. Commas between list entries are optional. String liter
 ## 2. Type System
 
 - Primitives: `string`, `number`, `boolean`
+- Media primitives (input/state only): `image`, `audio`, `video`, `pdf`
 - String literals & unions: `"a" | "b" | "c"`
 - Arrays: `T[]`
 - Optionals: `T?` (nullable)
@@ -36,6 +37,8 @@ Comments start with `//`. Commas between list entries are optional. String liter
 - Named aliases: `type Lane = "fast" | "slow"`
 
 Input fields accept an optional literal default (`= 0`, `= false`, `= "us"`). Only fields explicitly projected into a node's `state:` are sent to the model; note that execution traces still record returned outputs, and `includeState: true` (`--trace-state`) or `jevy render --input` include local input values when supplied.
+
+Media types (`image`, `audio`, `video`, `pdf`) are opaque input/state values: they cannot appear in `output` or `escalate ... returns:`, cannot take defaults, and cannot be ordered, dereferenced, or compared except against `null` (`input.photo != null` for optional narrowing; `len(input.photos)` works on arrays). At runtime, a media value is either `{ url, mimeType? }` (strict `http://` or `https://` URL with a valid host, or canonical padded base64 `data:` URL) or `{ data, mimeType, filename? }` (canonical padded base64 + valid `type/subtype` MIME matching `image/*`, `audio/*`, `video/*`, or `application/pdf`). In a union with two or more media kinds (e.g. `image | pdf`), a bare `{ url }` must include `mimeType` or use a `data:` URL. With `includeState: true`, traces print compact summaries (`<image image/png 42 KB>` for inline bytes and `<image https://host>` — scheme and host only, stripping paths, credentials, and signed query strings — for remote URLs), while `stateHash` hashes the full media descriptor and ordered media refs. For `max_state_tokens`, media entries use fixed reference estimates (`image: 256`, `audio: 512`, `pdf: 512`, `video: 1024`).
 
 Optional values (`T?`) cannot be ordered (`<`, `<=`, `>`, `>=`), dereferenced (`.field`), or tested for membership without narrowing (`x != null`) or coalescing (`x ?? fallback`) (`JY203`).
 
@@ -143,12 +146,14 @@ A question passes its thresholds iff `confidence >= min_confidence` (when set) a
 
 Every hosted adapter accepts `{ apiKey, model?, baseUrl?, fetch?, timeoutMs? }`:
 
-| Adapter | Default Model | Notes |
-|---|---|---|
-| `openRouterAdapter` | `typesafe/jev-1.14` | Also routes `openai/gpt-6-luna-decisions`, `google/gemini-decision-1`. Enforces `data_collection: deny` via provider routing. |
-| `openAIAdapter` | `gpt-6-luna` | Max 400 questions, max 10 score levels. Fails closed on `data_collection: deny`. |
-| `geminiAdapter` | `gemini-decision-1` | Maps whole-request safety 400s to `refusal`. Fails closed on `data_collection: deny`. |
-| `mockAdapter` | `mock` | Scripted answers keyed by node and question; no network or API key. |
+| Adapter | Default Model | Modalities | Notes |
+|---|---|---|---|
+| `openRouterAdapter` | `typesafe/jev-1.14` | text, `image` *(inline PNG/JPEG on Jev)* | Also routes `openai/gpt-6-luna-decisions`, `google/gemini-decision-1`. Sends plain-string context + `image_url` parts; rejects remote URLs or non-PNG/JPEG on `typesafe/jev*`. Enforces `data_collection: deny` via provider routing. |
+| `openAIAdapter` | `gpt-6-luna` | text, `image` | Max 400 questions, max 10 score levels. Sends `input_image` parts; rejects `pdf`, `audio`, `video`. Fails closed on `data_collection: deny`. |
+| `geminiAdapter` | `gemini-decision-1` | text, `image`, `audio`, `video`, `pdf` | Maps whole-request safety 400s to `refusal`; sends `pdf` as a `document` part. Fails closed on `data_collection: deny`. |
+| `mockAdapter` | `mock` | all | Scripted answers keyed by node and question; no network or API key. |
+
+Unsupported modalities fail closed with `AdapterError("unsupported_media")` before any HTTP request, routing to `on error` without counting a call.
 
 ## 8. CLI
 

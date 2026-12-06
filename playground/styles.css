@@ -509,6 +509,36 @@ button { cursor: pointer; }
 .chip-add::placeholder { color: var(--faint); }
 .chip-add:hover { background: rgba(17, 17, 24, 0.05); }
 
+/* Media inputs: a thumbnail or file pill, a quiet picker, and a clear button for optional values */
+.media { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding-top: 2px; }
+.media-file { display: none; }
+.media-pill {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%; height: 30px; padding: 0 4px 0 3px; border-radius: 8px;
+  background: var(--model-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--model) 16%, transparent);
+  font: 500 12px var(--mono); color: var(--ink-2); animation: media-in 0.32s var(--spring) both;
+}
+.media-pill.bad { padding: 0 9px; background: none; box-shadow: 0 0 0 1px var(--err); color: var(--err); }
+.media-thumb, .media-glyph {
+  flex: none; width: 24px; height: 24px; border-radius: 6px; object-fit: cover;
+  box-shadow: 0 0 0 1px rgba(17, 17, 24, 0.08);
+}
+.media-glyph { display: grid; place-items: center; background: var(--card); color: var(--model-ink); }
+.media-pill.k-pdf .media-glyph { color: var(--accent-ink); }
+.media-pill.k-audio .media-glyph, .media-pill.k-video .media-glyph { color: var(--on); }
+.media-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.media-meta { flex: none; color: var(--muted); font-size: 11px; padding-right: 4px; }
+.media-empty { font: 500 12px var(--mono); color: var(--faint); padding: 0 2px; }
+.media-pick {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px 0 7px; border: 0; border-radius: 7px;
+  background: none; box-shadow: inset 0 0 0 1px var(--hair-2); font: 550 12px var(--sans); color: var(--muted);
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+.media-pick:hover { background: var(--wash); color: var(--ink); }
+.media-pick:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--focus), 0 0 0 3px var(--focus-ring); color: var(--ink); }
+.media.bad .media-pick { box-shadow: inset 0 0 0 1px var(--err); color: var(--err); }
+@keyframes media-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .media-pill { animation: none; } }
+
 /* 02 MODEL: title + quiet subtitle per question (Decision Loop), bars with their gate ticks */
 .qs { display: flex; flex-direction: column; padding: 2px 0; }
 .q { display: flex; flex-direction: column; padding: 10px 14px 11px; transition: background 0.14s; }
@@ -824,6 +854,7 @@ button { cursor: pointer; }
   .code-pane { height: 480px; margin: 0 10px 10px; }
   .hl, .code textarea { padding-right: 14px; }
   .lnum, .ltxt, .tog, .lsel, .chip-add { font-size: 16px; }
+  .media-pick { height: 32px; }
   .card.prose .quote { --qs: 16px; }
   .q-name, .q-val { font-size: 13px; }
   .ltxt { font-size: 16px; }
@@ -891,6 +922,7 @@ button { cursor: pointer; }
 :root[data-theme="dark"] .tog i { background: #363642; }
 :root[data-theme="dark"] .tog[aria-checked="true"] i { background: var(--on); }
 :root[data-theme="dark"] .chip { background: rgba(255, 255, 255, 0.07); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09); }
+:root[data-theme="dark"] .media-thumb, :root[data-theme="dark"] .media-glyph { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1); }
 :root[data-theme="dark"] .q-name { text-decoration-color: rgba(255, 255, 255, 0.22); }
 :root[data-theme="dark"] .r-kw,
 :root[data-theme="dark"] .to { background: rgba(255, 255, 255, 0.065); }

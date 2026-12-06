@@ -41,7 +41,8 @@ use crate::ast::{Arm, Entry, Expr, Scalar, Target, TargetKind};
 use crate::check::{CompiledFlow, CompiledNode, CompiledQuestion};
 use crate::diagnostics::Diagnostic;
 use crate::expr::{describe_expr, evaluate, EvalScope};
-use crate::json::{get, num, object, opt_string, stringify, token_estimate};
+use crate::json::{get, num, object, opt_string, stringify};
+use crate::media::{find_media, resolve_state, state_tokens, summarize_media, MediaRef, PathKey};
 use crate::normalize::{normalize, passes_thresholds, QuestionObservation, QuestionSpec};
 use crate::types::{decode_escalation, validate, Issue, Mode};
 use serde_json::{Map, Value};
@@ -89,6 +90,14 @@ pub struct JudgmentRequest {
     pub questions: Vec<(String, QuestionSpec)>,
     pub data_collection: String,
     pub session_id: Option<String>,
+    /// Media values inside `state`, in projection order. Empty when the state carries no media.
+    pub media: Vec<MediaRef>,
+}
+
+fn push_media(fields: &mut Vec<(&str, Value)>, media: &[MediaRef]) {
+    if !media.is_empty() {
+        fields.push(("media", media.iter().map(MediaRef::to_json).collect()));
+    }
 }
 
 impl JudgmentRequest {
@@ -102,6 +111,7 @@ impl JudgmentRequest {
         if let Some(id) = &self.session_id {
             fields.push(("sessionId", Value::from(id.clone())));
         }
+        push_media(&mut fields, &self.media);
         fields.push(("questions", object(self.questions.iter().map(|(name, q)| (name.clone(), q.to_json())))));
         object(fields)
     }
@@ -118,6 +128,8 @@ pub struct EscalateRequest {
     pub schema: Value,
     pub max_output_tokens: f64,
     pub data_collection: String,
+    /// Media values inside `state`, in projection order.
+    pub media: Vec<MediaRef>,
 }
 
 impl EscalateRequest {
@@ -133,6 +145,7 @@ impl EscalateRequest {
             ("maxOutputTokens", num(self.max_output_tokens)),
             ("dataCollection", Value::from(self.data_collection.clone())),
         ]);
+        push_media(&mut fields, &self.media);
         object(fields)
     }
 }
@@ -156,7 +169,7 @@ impl ResponseMeta {
 
 /// Default for whether a failed call reached the provider.
 fn attempted_by_default(code: &str) -> bool {
-    !matches!(code, "invalid_request" | "unsupported")
+    !matches!(code, "invalid_request" | "unsupported" | "unsupported_media")
 }
 
 /// A judgment provider's reply, or the transport error the host hit.
@@ -166,7 +179,7 @@ pub enum JudgmentResponse {
     /// `{ "type": "choice" | "score", "probabilities": { ... } }`, or `{ "type": "refusal" }`.
     Answers { answers: Map<String, Value>, meta: ResponseMeta },
     /// `http`, `timeout`, `network`, `bad_json`, `provider_error`, `invalid_request`,
-    /// `unsupported`, `refusal`, or `aborted`. `attempted` defaults to whether a request was sent.
+    /// `unsupported`, `unsupported_media`, `refusal`, or `aborted`. `attempted` defaults to whether a request was sent.
     Error { code: String, attempted: Option<bool> },
 }
 
@@ -657,16 +670,22 @@ impl Session {
                 CompiledNode::Leaf { target } => {
                     Selection { branch: "return".into(), target: target.clone(), rules: None, answers: None, answer: None }
                 }
-                CompiledNode::Judge { model, state, .. } | CompiledNode::Escalate { model, state, .. } => {
+                CompiledNode::Judge { model, state, state_types, .. }
+                | CompiledNode::Escalate { model, state, state_types, .. } => {
                     let judge = matches!(node, CompiledNode::Judge { .. });
                     let scope = EvalScope { input: &self.input, answer: None, questions: None };
                     let mut values = Map::new();
-                    for item in state {
-                        values.insert(item.name.clone(), evaluate(&item.value, &scope));
+                    let mut media = Vec::new();
+                    for (item, ty) in state.iter().zip(state_types) {
+                        let (value, resolved) = resolve_state(&item.value, ty, &scope);
+                        find_media(&resolved, &value, vec![PathKey::Key(item.name.clone())], &mut media);
+                        values.insert(item.name.clone(), value);
                     }
                     let values_json = Value::Object(values.clone());
-                    let skipped = token_estimate(&stringify(&values_json)) > flow.max_state_tokens;
-                    let projection = self.projection(state, &values, skipped);
+                    let skipped = state_tokens(&values_json, &media) > flow.max_state_tokens;
+                    // Traces summarize media (`<image image/png 42 KB>`) rather than copying base64 payloads.
+                    let traced = if media.is_empty() { values.clone() } else { summarize_media(&values, &media) };
+                    let projection = self.projection(state, &traced, skipped);
                     let model = model.clone().or_else(|| {
                         if judge {
                             self.options.model.clone()
@@ -698,6 +717,7 @@ impl Session {
                                     questions: questions.iter().map(|q| (q.name.clone(), q.spec.clone())).collect(),
                                     data_collection: flow.data_collection.clone(),
                                     session_id: self.options.session_id.clone(),
+                                    media,
                                 }),
                                 CompiledNode::Escalate { ask, schema, max_output_tokens, .. } => {
                                     Step::NeedEscalation(EscalateRequest {
@@ -708,6 +728,7 @@ impl Session {
                                         schema: schema.clone(),
                                         max_output_tokens: *max_output_tokens,
                                         data_collection: flow.data_collection.clone(),
+                                        media,
                                     })
                                 }
                                 _ => unreachable!(),

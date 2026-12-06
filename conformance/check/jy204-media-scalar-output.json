@@ -1,0 +1,32 @@
+{
+  "description": "A media scalar output is rejected",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image?\n  photos: image[]\n  doc: pdf?\n  clip: video?\n  voice: audio?\n  note: string\n}\noutput: pdf\nstart -> a\nleaf a { return input.note }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Output cannot contain media types",
+        "span": {
+          "line": 11,
+          "col": 9,
+          "endLine": 11,
+          "endCol": 12
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY204",
+        "message": "Return does not conform to output",
+        "span": {
+          "line": 13,
+          "col": 10,
+          "endLine": 13,
+          "endCol": 27
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "description": "Media inputs take no default, not even null",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Evidence = { shot: image, clip: video? }\ninput {\n  photo: image? = null\n  doc: pdf = \"x\"\n}\noutput { value: string }\nstart -> a\nleaf a { return { value: \"x\" } }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Media field \"photo\" cannot have a default",
+        "span": {
+          "line": 4,
+          "col": 3,
+          "endLine": 4,
+          "endCol": 8
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY204",
+        "message": "Media field \"doc\" cannot have a default",
+        "span": {
+          "line": 5,
+          "col": 3,
+          "endLine": 5,
+          "endCol": 6
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

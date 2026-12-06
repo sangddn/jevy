@@ -55,7 +55,7 @@ char *jevy_eval_step_json(const char *session_json, const char *response_json);
 /* Frees a string returned by any jevy_*_json function. NULL is ignored. */
 void jevy_free_string(char *value);
 
-/* Library version, e.g. "0.2.0". Static storage: do not free. */
+/* Library version, e.g. "0.3.0". Static storage: do not free. */
 const char *jevy_version(void);
 
 #ifdef __cplusplus

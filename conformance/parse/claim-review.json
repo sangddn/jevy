@@ -1,0 +1,1013 @@
+{
+  "description": "AST of examples/claim-review.jevy",
+  "source": "// Requires Gemini Decision 1 (reads images + PDFs; Gemini direct requires data_collection: allow)\nflow ClaimReview 0.3.0 {\n  max_calls: 1\n  data_collection: allow\n}\n\ninput {\n  description: string\n  damage_photo: image?\n  invoice: pdf?\n  claim_cents: number\n  policy_active: boolean\n}\n\noutput: \"instant_approve\" | \"manual_review\" | \"deny\"\n\nstart -> coverage\n\n// Coverage and amounts stay local. Only the description, photo, and invoice reach the model.\nguard coverage {\n  when not input.policy_active -> return \"deny\"\n  when input.damage_photo == null or input.invoice == null -> return \"manual_review\"\n  else -> evidence\n}\n\n// Providers that cannot read PDFs fail closed to on error before any request.\njudge evidence {\n  state: [input.description, input.damage_photo, input.invoice]\n  min_confidence: 0.7\n  damage_shown: bool { ask: \"Does the photo show damage that matches the description?\" }\n  item_on_invoice: bool { ask: \"Does the invoice list the item described in the claim?\" }\n  looks_altered: bool { ask: \"Do the photo or invoice look edited, reused, or inconsistent with each other?\" }\n\n  on error -> return \"manual_review\"\n  route {\n    when looks_altered and looks_altered.confident -> return \"manual_review\"\n    when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident\n      -> return \"manual_review\"\n    when not damage_shown -> return \"deny\"\n    when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000 -> return \"instant_approve\"\n    else -> return \"manual_review\"\n  }\n}\n",
+  "expected": {
+    "name": "ClaimReview",
+    "span": {
+      "line": 2,
+      "col": 6,
+      "endLine": 2,
+      "endCol": 17
+    },
+    "version": "0.3.0",
+    "header": [
+      {
+        "name": "max_calls",
+        "span": {
+          "line": 3,
+          "col": 3,
+          "endLine": 3,
+          "endCol": 12
+        },
+        "value": 1
+      },
+      {
+        "name": "data_collection",
+        "span": {
+          "line": 4,
+          "col": 3,
+          "endLine": 4,
+          "endCol": 18
+        },
+        "value": "allow"
+      }
+    ],
+    "types": [],
+    "input": [
+      {
+        "name": "description",
+        "span": {
+          "line": 8,
+          "col": 3,
+          "endLine": 8,
+          "endCol": 14
+        },
+        "type": {
+          "kind": "string",
+          "span": {
+            "line": 8,
+            "col": 16,
+            "endLine": 8,
+            "endCol": 22
+          }
+        }
+      },
+      {
+        "name": "damage_photo",
+        "span": {
+          "line": 9,
+          "col": 3,
+          "endLine": 9,
+          "endCol": 15
+        },
+        "type": {
+          "kind": "optional",
+          "item": {
+            "kind": "image",
+            "span": {
+              "line": 9,
+              "col": 17,
+              "endLine": 9,
+              "endCol": 22
+            }
+          },
+          "span": {
+            "line": 9,
+            "col": 17,
+            "endLine": 9,
+            "endCol": 23
+          }
+        }
+      },
+      {
+        "name": "invoice",
+        "span": {
+          "line": 10,
+          "col": 3,
+          "endLine": 10,
+          "endCol": 10
+        },
+        "type": {
+          "kind": "optional",
+          "item": {
+            "kind": "pdf",
+            "span": {
+              "line": 10,
+              "col": 12,
+              "endLine": 10,
+              "endCol": 15
+            }
+          },
+          "span": {
+            "line": 10,
+            "col": 12,
+            "endLine": 10,
+            "endCol": 16
+          }
+        }
+      },
+      {
+        "name": "claim_cents",
+        "span": {
+          "line": 11,
+          "col": 3,
+          "endLine": 11,
+          "endCol": 14
+        },
+        "type": {
+          "kind": "number",
+          "span": {
+            "line": 11,
+            "col": 16,
+            "endLine": 11,
+            "endCol": 22
+          }
+        }
+      },
+      {
+        "name": "policy_active",
+        "span": {
+          "line": 12,
+          "col": 3,
+          "endLine": 12,
+          "endCol": 16
+        },
+        "type": {
+          "kind": "boolean",
+          "span": {
+            "line": 12,
+            "col": 18,
+            "endLine": 12,
+            "endCol": 25
+          }
+        }
+      }
+    ],
+    "output": {
+      "kind": "union",
+      "members": [
+        {
+          "kind": "literal",
+          "value": "instant_approve",
+          "span": {
+            "line": 15,
+            "col": 9,
+            "endLine": 15,
+            "endCol": 26
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "manual_review",
+          "span": {
+            "line": 15,
+            "col": 29,
+            "endLine": 15,
+            "endCol": 44
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "deny",
+          "span": {
+            "line": 15,
+            "col": 47,
+            "endLine": 15,
+            "endCol": 53
+          }
+        }
+      ],
+      "span": {
+        "line": 15,
+        "col": 9,
+        "endLine": 15,
+        "endCol": 53
+      }
+    },
+    "start": {
+      "name": "coverage",
+      "span": {
+        "line": 17,
+        "col": 10,
+        "endLine": 17,
+        "endCol": 18
+      }
+    },
+    "nodes": [
+      {
+        "name": "coverage",
+        "span": {
+          "line": 20,
+          "col": 7,
+          "endLine": 20,
+          "endCol": 15
+        },
+        "kind": "guard",
+        "arms": [
+          {
+            "span": {
+              "line": 21,
+              "col": 3,
+              "endLine": 21,
+              "endCol": 7
+            },
+            "test": {
+              "kind": "not",
+              "operand": {
+                "kind": "field",
+                "base": {
+                  "kind": "name",
+                  "name": "input",
+                  "span": {
+                    "line": 21,
+                    "col": 12,
+                    "endLine": 21,
+                    "endCol": 17
+                  }
+                },
+                "name": "policy_active",
+                "span": {
+                  "line": 21,
+                  "col": 12,
+                  "endLine": 21,
+                  "endCol": 31
+                }
+              },
+              "span": {
+                "line": 21,
+                "col": 8,
+                "endLine": 21,
+                "endCol": 31
+              }
+            },
+            "target": {
+              "kind": "return",
+              "expr": {
+                "kind": "literal",
+                "value": "deny",
+                "span": {
+                  "line": 21,
+                  "col": 42,
+                  "endLine": 21,
+                  "endCol": 48
+                }
+              },
+              "span": {
+                "line": 21,
+                "col": 35,
+                "endLine": 21,
+                "endCol": 48
+              }
+            }
+          },
+          {
+            "span": {
+              "line": 22,
+              "col": 3,
+              "endLine": 22,
+              "endCol": 7
+            },
+            "test": {
+              "kind": "binary",
+              "op": "or",
+              "left": {
+                "kind": "binary",
+                "op": "==",
+                "left": {
+                  "kind": "field",
+                  "base": {
+                    "kind": "name",
+                    "name": "input",
+                    "span": {
+                      "line": 22,
+                      "col": 8,
+                      "endLine": 22,
+                      "endCol": 13
+                    }
+                  },
+                  "name": "damage_photo",
+                  "span": {
+                    "line": 22,
+                    "col": 8,
+                    "endLine": 22,
+                    "endCol": 26
+                  }
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": null,
+                  "span": {
+                    "line": 22,
+                    "col": 30,
+                    "endLine": 22,
+                    "endCol": 34
+                  }
+                },
+                "span": {
+                  "line": 22,
+                  "col": 8,
+                  "endLine": 22,
+                  "endCol": 34
+                }
+              },
+              "right": {
+                "kind": "binary",
+                "op": "==",
+                "left": {
+                  "kind": "field",
+                  "base": {
+                    "kind": "name",
+                    "name": "input",
+                    "span": {
+                      "line": 22,
+                      "col": 38,
+                      "endLine": 22,
+                      "endCol": 43
+                    }
+                  },
+                  "name": "invoice",
+                  "span": {
+                    "line": 22,
+                    "col": 38,
+                    "endLine": 22,
+                    "endCol": 51
+                  }
+                },
+                "right": {
+                  "kind": "literal",
+                  "value": null,
+                  "span": {
+                    "line": 22,
+                    "col": 55,
+                    "endLine": 22,
+                    "endCol": 59
+                  }
+                },
+                "span": {
+                  "line": 22,
+                  "col": 38,
+                  "endLine": 22,
+                  "endCol": 59
+                }
+              },
+              "span": {
+                "line": 22,
+                "col": 8,
+                "endLine": 22,
+                "endCol": 59
+              }
+            },
+            "target": {
+              "kind": "return",
+              "expr": {
+                "kind": "literal",
+                "value": "manual_review",
+                "span": {
+                  "line": 22,
+                  "col": 70,
+                  "endLine": 22,
+                  "endCol": 85
+                }
+              },
+              "span": {
+                "line": 22,
+                "col": 63,
+                "endLine": 22,
+                "endCol": 85
+              }
+            }
+          },
+          {
+            "span": {
+              "line": 23,
+              "col": 3,
+              "endLine": 23,
+              "endCol": 7
+            },
+            "target": {
+              "kind": "goto",
+              "name": "evidence",
+              "span": {
+                "line": 23,
+                "col": 11,
+                "endLine": 23,
+                "endCol": 19
+              }
+            }
+          }
+        ]
+      },
+      {
+        "name": "evidence",
+        "span": {
+          "line": 27,
+          "col": 7,
+          "endLine": 27,
+          "endCol": 15
+        },
+        "kind": "judge",
+        "state": [
+          {
+            "name": "description",
+            "span": {
+              "line": 28,
+              "col": 17,
+              "endLine": 28,
+              "endCol": 28
+            },
+            "value": {
+              "kind": "field",
+              "base": {
+                "kind": "name",
+                "name": "input",
+                "span": {
+                  "line": 28,
+                  "col": 11,
+                  "endLine": 28,
+                  "endCol": 16
+                }
+              },
+              "name": "description",
+              "span": {
+                "line": 28,
+                "col": 11,
+                "endLine": 28,
+                "endCol": 28
+              }
+            }
+          },
+          {
+            "name": "damage_photo",
+            "span": {
+              "line": 28,
+              "col": 36,
+              "endLine": 28,
+              "endCol": 48
+            },
+            "value": {
+              "kind": "field",
+              "base": {
+                "kind": "name",
+                "name": "input",
+                "span": {
+                  "line": 28,
+                  "col": 30,
+                  "endLine": 28,
+                  "endCol": 35
+                }
+              },
+              "name": "damage_photo",
+              "span": {
+                "line": 28,
+                "col": 30,
+                "endLine": 28,
+                "endCol": 48
+              }
+            }
+          },
+          {
+            "name": "invoice",
+            "span": {
+              "line": 28,
+              "col": 56,
+              "endLine": 28,
+              "endCol": 63
+            },
+            "value": {
+              "kind": "field",
+              "base": {
+                "kind": "name",
+                "name": "input",
+                "span": {
+                  "line": 28,
+                  "col": 50,
+                  "endLine": 28,
+                  "endCol": 55
+                }
+              },
+              "name": "invoice",
+              "span": {
+                "line": 28,
+                "col": 50,
+                "endLine": 28,
+                "endCol": 63
+              }
+            }
+          }
+        ],
+        "questions": [
+          {
+            "name": "damage_shown",
+            "span": {
+              "line": 30,
+              "col": 3,
+              "endLine": 30,
+              "endCol": 15
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 30,
+                "col": 24,
+                "endLine": 30,
+                "endCol": 27
+              },
+              "value": "Does the photo show damage that matches the description?"
+            },
+            "opts": []
+          },
+          {
+            "name": "item_on_invoice",
+            "span": {
+              "line": 31,
+              "col": 3,
+              "endLine": 31,
+              "endCol": 18
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 31,
+                "col": 27,
+                "endLine": 31,
+                "endCol": 30
+              },
+              "value": "Does the invoice list the item described in the claim?"
+            },
+            "opts": []
+          },
+          {
+            "name": "looks_altered",
+            "span": {
+              "line": 32,
+              "col": 3,
+              "endLine": 32,
+              "endCol": 16
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 32,
+                "col": 25,
+                "endLine": 32,
+                "endCol": 28
+              },
+              "value": "Do the photo or invoice look edited, reused, or inconsistent with each other?"
+            },
+            "opts": []
+          }
+        ],
+        "opts": [
+          {
+            "name": "min_confidence",
+            "span": {
+              "line": 29,
+              "col": 3,
+              "endLine": 29,
+              "endCol": 17
+            },
+            "value": 0.7
+          }
+        ],
+        "error": {
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "manual_review",
+            "span": {
+              "line": 34,
+              "col": 22,
+              "endLine": 34,
+              "endCol": 37
+            }
+          },
+          "span": {
+            "line": 34,
+            "col": 15,
+            "endLine": 34,
+            "endCol": 37
+          }
+        },
+        "routing": {
+          "kind": "route",
+          "arms": [
+            {
+              "span": {
+                "line": 36,
+                "col": 5,
+                "endLine": 36,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "and",
+                "left": {
+                  "kind": "name",
+                  "name": "looks_altered",
+                  "span": {
+                    "line": 36,
+                    "col": 10,
+                    "endLine": 36,
+                    "endCol": 23
+                  }
+                },
+                "right": {
+                  "kind": "field",
+                  "base": {
+                    "kind": "name",
+                    "name": "looks_altered",
+                    "span": {
+                      "line": 36,
+                      "col": 28,
+                      "endLine": 36,
+                      "endCol": 41
+                    }
+                  },
+                  "name": "confident",
+                  "span": {
+                    "line": 36,
+                    "col": 28,
+                    "endLine": 36,
+                    "endCol": 51
+                  }
+                },
+                "span": {
+                  "line": 36,
+                  "col": 10,
+                  "endLine": 36,
+                  "endCol": 51
+                }
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "manual_review",
+                  "span": {
+                    "line": 36,
+                    "col": 62,
+                    "endLine": 36,
+                    "endCol": 77
+                  }
+                },
+                "span": {
+                  "line": 36,
+                  "col": 55,
+                  "endLine": 36,
+                  "endCol": 77
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 37,
+                "col": 5,
+                "endLine": 37,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "or",
+                "left": {
+                  "kind": "binary",
+                  "op": "or",
+                  "left": {
+                    "kind": "not",
+                    "operand": {
+                      "kind": "field",
+                      "base": {
+                        "kind": "name",
+                        "name": "damage_shown",
+                        "span": {
+                          "line": 37,
+                          "col": 14,
+                          "endLine": 37,
+                          "endCol": 26
+                        }
+                      },
+                      "name": "confident",
+                      "span": {
+                        "line": 37,
+                        "col": 14,
+                        "endLine": 37,
+                        "endCol": 36
+                      }
+                    },
+                    "span": {
+                      "line": 37,
+                      "col": 10,
+                      "endLine": 37,
+                      "endCol": 36
+                    }
+                  },
+                  "right": {
+                    "kind": "not",
+                    "operand": {
+                      "kind": "field",
+                      "base": {
+                        "kind": "name",
+                        "name": "item_on_invoice",
+                        "span": {
+                          "line": 37,
+                          "col": 44,
+                          "endLine": 37,
+                          "endCol": 59
+                        }
+                      },
+                      "name": "confident",
+                      "span": {
+                        "line": 37,
+                        "col": 44,
+                        "endLine": 37,
+                        "endCol": 69
+                      }
+                    },
+                    "span": {
+                      "line": 37,
+                      "col": 40,
+                      "endLine": 37,
+                      "endCol": 69
+                    }
+                  },
+                  "span": {
+                    "line": 37,
+                    "col": 10,
+                    "endLine": 37,
+                    "endCol": 69
+                  }
+                },
+                "right": {
+                  "kind": "not",
+                  "operand": {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "looks_altered",
+                      "span": {
+                        "line": 37,
+                        "col": 77,
+                        "endLine": 37,
+                        "endCol": 90
+                      }
+                    },
+                    "name": "confident",
+                    "span": {
+                      "line": 37,
+                      "col": 77,
+                      "endLine": 37,
+                      "endCol": 100
+                    }
+                  },
+                  "span": {
+                    "line": 37,
+                    "col": 73,
+                    "endLine": 37,
+                    "endCol": 100
+                  }
+                },
+                "span": {
+                  "line": 37,
+                  "col": 10,
+                  "endLine": 37,
+                  "endCol": 100
+                }
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "manual_review",
+                  "span": {
+                    "line": 38,
+                    "col": 17,
+                    "endLine": 38,
+                    "endCol": 32
+                  }
+                },
+                "span": {
+                  "line": 38,
+                  "col": 10,
+                  "endLine": 38,
+                  "endCol": 32
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 39,
+                "col": 5,
+                "endLine": 39,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "not",
+                "operand": {
+                  "kind": "name",
+                  "name": "damage_shown",
+                  "span": {
+                    "line": 39,
+                    "col": 14,
+                    "endLine": 39,
+                    "endCol": 26
+                  }
+                },
+                "span": {
+                  "line": 39,
+                  "col": 10,
+                  "endLine": 39,
+                  "endCol": 26
+                }
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "deny",
+                  "span": {
+                    "line": 39,
+                    "col": 37,
+                    "endLine": 39,
+                    "endCol": 43
+                  }
+                },
+                "span": {
+                  "line": 39,
+                  "col": 30,
+                  "endLine": 39,
+                  "endCol": 43
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 40,
+                "col": 5,
+                "endLine": 40,
+                "endCol": 9
+              },
+              "test": {
+                "kind": "binary",
+                "op": "and",
+                "left": {
+                  "kind": "binary",
+                  "op": "and",
+                  "left": {
+                    "kind": "name",
+                    "name": "item_on_invoice",
+                    "span": {
+                      "line": 40,
+                      "col": 10,
+                      "endLine": 40,
+                      "endCol": 25
+                    }
+                  },
+                  "right": {
+                    "kind": "binary",
+                    "op": ">=",
+                    "left": {
+                      "kind": "field",
+                      "base": {
+                        "kind": "name",
+                        "name": "input",
+                        "span": {
+                          "line": 40,
+                          "col": 30,
+                          "endLine": 40,
+                          "endCol": 35
+                        }
+                      },
+                      "name": "claim_cents",
+                      "span": {
+                        "line": 40,
+                        "col": 30,
+                        "endLine": 40,
+                        "endCol": 47
+                      }
+                    },
+                    "right": {
+                      "kind": "literal",
+                      "value": 0,
+                      "span": {
+                        "line": 40,
+                        "col": 51,
+                        "endLine": 40,
+                        "endCol": 52
+                      }
+                    },
+                    "span": {
+                      "line": 40,
+                      "col": 30,
+                      "endLine": 40,
+                      "endCol": 52
+                    }
+                  },
+                  "span": {
+                    "line": 40,
+                    "col": 10,
+                    "endLine": 40,
+                    "endCol": 52
+                  }
+                },
+                "right": {
+                  "kind": "binary",
+                  "op": "<=",
+                  "left": {
+                    "kind": "field",
+                    "base": {
+                      "kind": "name",
+                      "name": "input",
+                      "span": {
+                        "line": 40,
+                        "col": 57,
+                        "endLine": 40,
+                        "endCol": 62
+                      }
+                    },
+                    "name": "claim_cents",
+                    "span": {
+                      "line": 40,
+                      "col": 57,
+                      "endLine": 40,
+                      "endCol": 74
+                    }
+                  },
+                  "right": {
+                    "kind": "literal",
+                    "value": 50000,
+                    "span": {
+                      "line": 40,
+                      "col": 78,
+                      "endLine": 40,
+                      "endCol": 83
+                    }
+                  },
+                  "span": {
+                    "line": 40,
+                    "col": 57,
+                    "endLine": 40,
+                    "endCol": 83
+                  }
+                },
+                "span": {
+                  "line": 40,
+                  "col": 10,
+                  "endLine": 40,
+                  "endCol": 83
+                }
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "instant_approve",
+                  "span": {
+                    "line": 40,
+                    "col": 94,
+                    "endLine": 40,
+                    "endCol": 111
+                  }
+                },
+                "span": {
+                  "line": 40,
+                  "col": 87,
+                  "endLine": 40,
+                  "endCol": 111
+                }
+              }
+            },
+            {
+              "span": {
+                "line": 41,
+                "col": 5,
+                "endLine": 41,
+                "endCol": 9
+              },
+              "target": {
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "manual_review",
+                  "span": {
+                    "line": 41,
+                    "col": 20,
+                    "endLine": 41,
+                    "endCol": 35
+                  }
+                },
+                "span": {
+                  "line": 41,
+                  "col": 13,
+                  "endLine": 41,
+                  "endCol": 35
+                }
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

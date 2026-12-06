@@ -22,6 +22,7 @@ pub mod eval;
 pub mod expr;
 pub mod json;
 pub mod lexer;
+pub mod media;
 pub mod normalize;
 pub mod parser;
 pub mod pricing;

@@ -10,14 +10,33 @@ export interface ScenarioSpec {
 
 const bool = (p: number): MockAnswer => ({ type: "bool", p });
 
+// Tiny inline illustrations, so claim scenarios show real thumbnails without any network request.
+const svg = (body: string) => ({ data: btoa(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">`
+  + `<rect width="64" height="64" fill="#F2F1ED"/>${body}</svg>`), mimeType: "image/svg+xml" });
+const CRACKED_LAMP = { ...svg(`<path d="M20 12h24l7 18H13z" fill="#3B5BDB"/><rect x="30" y="30" width="4" height="14" fill="#3F3F46"/>`
+  + `<path d="M18 44h28l3 8H15z" fill="#D9D8D3"/><path d="M33 44l-3 4 4 2-3 2" fill="none" stroke="#D6286E" stroke-width="2"/>`),
+  filename: "lamp-base.svg" };
+const INTACT_LAMP = { ...svg(`<path d="M20 12h24l7 18H13z" fill="#3B5BDB"/><rect x="30" y="30" width="4" height="14" fill="#3F3F46"/>`
+  + `<path d="M18 44h28l3 8H15z" fill="#D9D8D3"/>`), filename: "lamp-whole.svg" };
+const SCRATCHED_TABLE = { ...svg(`<rect x="8" y="22" width="48" height="8" rx="2" fill="#0F766E"/><rect x="12" y="30" width="4" height="22" fill="#3F3F46"/>`
+  + `<rect x="48" y="30" width="4" height="22" fill="#3F3F46"/><path d="M16 25l14 2M34 24l8 3" stroke="#F2F1ED" stroke-width="1.5"/>`),
+  filename: "table-top.svg" };
+
 export const FIXTURE_LABELS: Record<string, string> = {
   pager: "EU checkout outage",
   inbox: "Courier waiting",
   pr: "Tiny tested fix",
   support: "Cracked mug refund",
+  claim: "Cracked lamp, attached photo",
 };
 
 export const MORE_SCENARIOS: Record<string, ScenarioSpec[]> = {
+  claim: [
+    { label: "Uploaded photo", input: { damage_photo: CRACKED_LAMP },
+      judge: { evidence: { damage_shown: bool(0.95), item_on_invoice: bool(0.93), looks_altered: bool(0.04) } } },
+    { label: "Photo still missing", input: { damage_photo: null, claim_cents: 4200 },
+      judge: { evidence: { damage_shown: bool(0.9), item_on_invoice: bool(0.9), looks_altered: bool(0.05) } } },
+  ],
   pager: [
     { label: "Old deploy (tier 1)", input: { deploy_age_min: 240 },
       judge: { read_alert: { security: bool(0.02), data_loss: bool(0.04), customers_hit: bool(0.97), flapping: bool(0.03) } } },
@@ -67,6 +86,21 @@ export const MORE_SCENARIOS: Record<string, ScenarioSpec[]> = {
 
 // Extra realistic pools used by the Randomize button so every branch (including guards & uncertain) is reachable.
 export const RANDOM_POOLS: Record<string, ScenarioSpec[]> = {
+  claim: [
+    { label: "Lapsed policy", input: { policy_active: false, damage_photo: CRACKED_LAMP },
+      judge: { evidence: { damage_shown: bool(0.95), item_on_invoice: bool(0.93), looks_altered: bool(0.04) } } },
+    { label: "No visible damage",
+      input: { description: "My lamp stopped working after a week and the base looks broken.", damage_photo: INTACT_LAMP },
+      judge: { evidence: { damage_shown: bool(0.06), item_on_invoice: bool(0.91), looks_altered: bool(0.05) } } },
+    { label: "Reused receipt",
+      input: { description: "The oak side table arrived deeply scratched across the top.", damage_photo: SCRATCHED_TABLE, claim_cents: 32000 },
+      judge: { evidence: { damage_shown: bool(0.88), item_on_invoice: bool(0.9), looks_altered: bool(0.91) } } },
+    { label: "Large claim",
+      input: { description: "The oak dining table arrived with a split leg.", damage_photo: SCRATCHED_TABLE, claim_cents: 189000 },
+      judge: { evidence: { damage_shown: bool(0.96), item_on_invoice: bool(0.94), looks_altered: bool(0.03) } } },
+    { label: "Blurry evidence", input: { damage_photo: CRACKED_LAMP },
+      judge: { evidence: { damage_shown: bool(0.58), item_on_invoice: bool(0.81), looks_altered: bool(0.12) } } },
+  ],
   pager: [
     { label: "Credential leak",
       input: { alert: "auth-gateway: unusual burst of 401s followed by valid admin tokens from 198.51.100.42.", tier: 1, deploy_age_min: 190 },

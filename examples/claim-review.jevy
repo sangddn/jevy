@@ -1,0 +1,43 @@
+// Requires Gemini Decision 1 (reads images + PDFs; Gemini direct requires data_collection: allow)
+flow ClaimReview 0.3.0 {
+  max_calls: 1
+  data_collection: allow
+}
+
+input {
+  description: string
+  damage_photo: image?
+  invoice: pdf?
+  claim_cents: number
+  policy_active: boolean
+}
+
+output: "instant_approve" | "manual_review" | "deny"
+
+start -> coverage
+
+// Coverage and amounts stay local. Only the description, photo, and invoice reach the model.
+guard coverage {
+  when not input.policy_active -> return "deny"
+  when input.damage_photo == null or input.invoice == null -> return "manual_review"
+  else -> evidence
+}
+
+// Providers that cannot read PDFs fail closed to on error before any request.
+judge evidence {
+  state: [input.description, input.damage_photo, input.invoice]
+  min_confidence: 0.7
+  damage_shown: bool { ask: "Does the photo show damage that matches the description?" }
+  item_on_invoice: bool { ask: "Does the invoice list the item described in the claim?" }
+  looks_altered: bool { ask: "Do the photo or invoice look edited, reused, or inconsistent with each other?" }
+
+  on error -> return "manual_review"
+  route {
+    when looks_altered and looks_altered.confident -> return "manual_review"
+    when not damage_shown.confident or not item_on_invoice.confident or not looks_altered.confident
+      -> return "manual_review"
+    when not damage_shown -> return "deny"
+    when item_on_invoice and input.claim_cents >= 0 and input.claim_cents <= 50000 -> return "instant_approve"
+    else -> return "manual_review"
+  }
+}

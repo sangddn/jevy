@@ -6,7 +6,7 @@ import { examples, header, simple } from "./support.js";
 test.each(examples)("parses $name with a model-free header", ({ name, source }) => {
   const parsed = parseFlow(source);
   expect(parsed.name).toBe(name);
-  expect(parsed.version).toBe("0.2.0");
+  expect(parsed.version).toBe(name === "ClaimReview" ? "0.3.0" : "0.2.0");
   expect(parsed.header.map(entry => entry.name)).not.toContain("model");
 });
 
