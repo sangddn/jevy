@@ -8,10 +8,10 @@ const root = new URL("../", import.meta.url);
 const read = path => readFile(new URL(path, root), "utf8");
 
 const catalog = [
-  { id: "pager", title: "Pager Router", file: "pager-router", fixture: "pager" },
-  { id: "inbox", title: "Inbox Triage", file: "inbox-triage", fixture: "inbox" },
-  { id: "pr", title: "PR Review Gate", file: "pr-review-gate", fixture: "pr" },
   { id: "support", title: "Support Triage", file: "support-triage", fixture: "support" },
+  { id: "inbox", title: "Inbox Triage", file: "inbox-triage", fixture: "inbox" },
+  { id: "pager", title: "Pager Router", file: "pager-router", fixture: "pager" },
+  { id: "pr", title: "PR Review Gate", file: "pr-review-gate", fixture: "pr" },
 ];
 
 const examples = await Promise.all(catalog.map(async ({ id, title, file, fixture }) => ({

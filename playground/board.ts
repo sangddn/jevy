@@ -58,8 +58,7 @@ export const DICE = `<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="3" f
   `<circle cx="10.4" cy="10.4" r="1.05" fill="currentColor"/>`;
 const CHECK_SVG = `<path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`;
 // Keep in sync with the jv-pulse / jv-ring keyframes in styles.css.
-const PULSE_PERIOD = 2600, PULSE_STEP = 420, PULSE_TRAVEL = 560;
-const PULSE_ANIMS = new Set(["jv-pulse", "jv-ring", "jv-glow", "jv-sweep"]);
+const PULSE_STEP = 420, PULSE_TRAVEL = 560;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -463,6 +462,9 @@ export function createBoard(root: HTMLElement) {
   const lastFired = new Map<string, string>();
   // Set by build() and replay(): the next update re-plays the fired row's entrance even if the route is unchanged.
   let replayNext = true;
+  // Set ONLY by replay() (i.e. clicking Run): plays the signal-flow sweep once, then settles still.
+  let signalNext = false;
+  let signalTimer: number | undefined;
 
   function setCrossHighlight(names?: Set<string>) {
     refs.qEls.forEach((node, key) => node.classList.toggle("ref-hot", Boolean(names && names.has(key))));
@@ -1133,8 +1135,7 @@ export function createBoard(root: HTMLElement) {
     markArrivals(arrivals, seg);
   }
 
-  // Each card the signal reaches lights up as it arrives; the exit pill rings last. Every piece shares one clock,
-  // so redraws (drags, resizes, slider tweaks) never stutter the rhythm.
+  // Each card the signal reaches lights up once when Run executes; otherwise the board stays completely calm.
   function markArrivals(arrivals: Map<Element, number>, segments: number) {
     let last = 0;
     root.querySelectorAll<HTMLElement>(".card").forEach(card => {
@@ -1144,17 +1145,17 @@ export function createBoard(root: HTMLElement) {
       card.style.setProperty("--arrive", `${Math.round(at)}ms`);
       last = Math.max(last, at);
     });
-    root.classList.toggle("signal", segments > 0);
     root.style.setProperty("--exit-delay", `${Math.round(last + 300)}ms`);
-    syncPulseClock();
-  }
-
-  function syncPulseClock() {
-    const now = document.timeline.currentTime;
-    if (typeof now !== "number" || typeof root.getAnimations !== "function") return;
-    const base = Math.floor(now / PULSE_PERIOD) * PULSE_PERIOD;
-    for (const a of root.getAnimations({ subtree: true }))
-      if (a instanceof CSSAnimation && PULSE_ANIMS.has(a.animationName) && a.startTime !== base) a.startTime = base;
+    if (signalNext) {
+      signalNext = false;
+      clearTimeout(signalTimer);
+      root.classList.remove("signal-run");
+      if (segments > 0) {
+        void root.offsetWidth;
+        root.classList.add("signal-run");
+        signalTimer = window.setTimeout(() => { root.classList.remove("signal-run"); }, Math.round(last + 2600));
+      }
+    }
   }
 
   return {
@@ -1162,8 +1163,8 @@ export function createBoard(root: HTMLElement) {
     update,
     relink,
     resetPositions,
-    /** Re-play the fired row's entrance on the next update (e.g. after a live run returns). */
-    replay() { replayNext = true; },
+    /** Re-play the signal-flow sweep and fired row entrance once (called when Run finishes). */
+    replay() { replayNext = true; signalNext = true; },
     get stages() { return stageCount; },
     get dense() { return dense; },
     setLayout(next: Layout) {
