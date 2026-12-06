@@ -11,10 +11,9 @@ const LITERALS = new Set(["true", "false", "null"]);
 const TOKEN = new RegExp([
   /(\/\/[^\n]*)/.source,                          // 1 comment
   /("""[\s\S]*?(?:"""|$)|"(?:[^"\\\n]|\\.)*"?)/.source, // 2 string, block or line, closed or not
-  /(@[A-Za-z_]\w*)/.source,                       // 3 annotation
-  /(\d+\.\d+\.\d+|\d+(?:\.\d+)?)/.source,         // 4 version or number
-  /([A-Za-z_]\w*)/.source,                        // 5 identifier
-  /(->|<=|>=|==|!=|[<>=+\-*/%!{}()[\],:.|?;])/.source, // 6 operator or punctuation
+  /(\d+\.\d+\.\d+|\d+(?:\.\d+)?)/.source,         // 3 version or number
+  /([A-Za-z_]\w*)/.source,                        // 4 identifier
+  /(->|<=|>=|==|!=|[<>=+\-*/%!{}()[\],:.|?;])/.source, // 5 operator or punctuation
 ].join("|"), "g");
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -23,10 +22,10 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 export function highlight(source: string): string {
   let out = "", last = 0;
   for (const m of source.matchAll(TOKEN)) {
-    const [all, comment, str, ann, num, ident, op] = m;
+    const [all, comment, str, num, ident, op] = m;
     out += esc(source.slice(last, m.index));
     last = m.index + all.length;
-    const cls = comment ? "c" : str ? "s" : ann ? "t" : num ? "n"
+    const cls = comment ? "c" : str ? "s" : num ? "n"
       : ident ? (KEYWORDS.has(ident) ? "k" : TYPES.has(ident) ? "t" : LITERALS.has(ident) ? "n" : "")
       : op === "->" ? "a" : "p";
     out += cls ? `<span class="${cls}">${esc(all)}</span>` : esc(all);

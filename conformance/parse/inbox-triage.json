@@ -1,6 +1,6 @@
 {
   "description": "AST of examples/inbox-triage.jevy",
-  "source": "flow InboxTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput { lane: \"interrupt\" | \"digest\" | \"archive\" | \"review\" }\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return { lane: \"interrupt\" }\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return { lane: \"archive\" }\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> review\n  on error -> review\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return { lane: \"interrupt\" }\n    when action_needed or reply_expected or urgency >= 1 -> return { lane: \"digest\" }\n    else -> return { lane: \"archive\" }\n  }\n}\n\nleaf review { return { lane: \"review\" } }\n",
+  "source": "flow InboxTriage 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput: \"interrupt\" | \"digest\" | \"archive\" | \"review\"\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return \"interrupt\"\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return \"archive\"\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> return \"review\"\n  on error -> return \"review\"\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return \"interrupt\"\n    when action_needed or reply_expected or urgency >= 1 -> return \"digest\"\n    else -> return \"archive\"\n  }\n}\n",
   "expected": {
     "name": "InboxTriage",
     "span": {
@@ -9,7 +9,7 @@
       "endLine": 1,
       "endCol": 17
     },
-    "version": "0.1.0",
+    "version": "0.2.0",
     "header": [
       {
         "name": "max_calls",
@@ -40,8 +40,7 @@
             "endLine": 6,
             "endCol": 17
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "vip_sender",
@@ -59,8 +58,7 @@
             "endLine": 7,
             "endCol": 22
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "automated",
@@ -78,8 +76,7 @@
             "endLine": 8,
             "endCol": 21
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "recipient_is_direct",
@@ -97,8 +94,7 @@
             "endLine": 9,
             "endCol": 31
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "subject",
@@ -116,8 +112,7 @@
             "endLine": 10,
             "endCol": 18
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "excerpt",
@@ -135,73 +130,60 @@
             "endLine": 11,
             "endCol": 18
           }
-        },
-        "sensitive": false
+        }
       }
     ],
-    "output": [
-      {
-        "name": "lane",
-        "span": {
-          "line": 14,
-          "col": 10,
-          "endLine": 14,
-          "endCol": 14
-        },
-        "type": {
-          "kind": "union",
-          "members": [
-            {
-              "kind": "literal",
-              "value": "interrupt",
-              "span": {
-                "line": 14,
-                "col": 16,
-                "endLine": 14,
-                "endCol": 27
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "digest",
-              "span": {
-                "line": 14,
-                "col": 30,
-                "endLine": 14,
-                "endCol": 38
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "archive",
-              "span": {
-                "line": 14,
-                "col": 41,
-                "endLine": 14,
-                "endCol": 50
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "review",
-              "span": {
-                "line": 14,
-                "col": 53,
-                "endLine": 14,
-                "endCol": 61
-              }
-            }
-          ],
+    "output": {
+      "kind": "union",
+      "members": [
+        {
+          "kind": "literal",
+          "value": "interrupt",
           "span": {
             "line": 14,
-            "col": 16,
+            "col": 9,
             "endLine": 14,
-            "endCol": 61
+            "endCol": 20
           }
         },
-        "sensitive": false
+        {
+          "kind": "literal",
+          "value": "digest",
+          "span": {
+            "line": 14,
+            "col": 23,
+            "endLine": 14,
+            "endCol": 31
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "archive",
+          "span": {
+            "line": 14,
+            "col": 34,
+            "endLine": 14,
+            "endCol": 43
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "review",
+          "span": {
+            "line": 14,
+            "col": 46,
+            "endLine": 14,
+            "endCol": 54
+          }
+        }
+      ],
+      "span": {
+        "line": 14,
+        "col": 9,
+        "endLine": 14,
+        "endCol": 54
       }
-    ],
+    },
     "start": {
       "name": "inbox_rules",
       "span": {
@@ -321,40 +303,20 @@
             "target": {
               "kind": "return",
               "expr": {
-                "kind": "record",
-                "fields": [
-                  {
-                    "name": "lane",
-                    "span": {
-                      "line": 19,
-                      "col": 17,
-                      "endLine": 19,
-                      "endCol": 21
-                    },
-                    "value": {
-                      "kind": "literal",
-                      "value": "interrupt",
-                      "span": {
-                        "line": 19,
-                        "col": 23,
-                        "endLine": 19,
-                        "endCol": 34
-                      }
-                    }
-                  }
-                ],
+                "kind": "literal",
+                "value": "interrupt",
                 "span": {
                   "line": 19,
                   "col": 15,
                   "endLine": 19,
-                  "endCol": 36
+                  "endCol": 26
                 }
               },
               "span": {
                 "line": 19,
                 "col": 8,
                 "endLine": 19,
-                "endCol": 36
+                "endCol": 26
               }
             }
           },
@@ -491,40 +453,20 @@
             "target": {
               "kind": "return",
               "expr": {
-                "kind": "record",
-                "fields": [
-                  {
-                    "name": "lane",
-                    "span": {
-                      "line": 21,
-                      "col": 51,
-                      "endLine": 21,
-                      "endCol": 55
-                    },
-                    "value": {
-                      "kind": "literal",
-                      "value": "archive",
-                      "span": {
-                        "line": 21,
-                        "col": 57,
-                        "endLine": 21,
-                        "endCol": 66
-                      }
-                    }
-                  }
-                ],
+                "kind": "literal",
+                "value": "archive",
                 "span": {
                   "line": 21,
                   "col": 49,
                   "endLine": 21,
-                  "endCol": 68
+                  "endCol": 58
                 }
               },
               "span": {
                 "line": 21,
                 "col": 42,
                 "endLine": 21,
-                "endCol": 68
+                "endCol": 58
               }
             }
           },
@@ -749,23 +691,41 @@
         ],
         "opts": [],
         "uncertain": {
-          "kind": "goto",
-          "name": "review",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "review",
+            "span": {
+              "line": 35,
+              "col": 26,
+              "endLine": 35,
+              "endCol": 34
+            }
+          },
           "span": {
             "line": 35,
             "col": 19,
             "endLine": 35,
-            "endCol": 25
+            "endCol": 34
           }
         },
         "error": {
-          "kind": "goto",
-          "name": "review",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "review",
+            "span": {
+              "line": 36,
+              "col": 22,
+              "endLine": 36,
+              "endCol": 30
+            }
+          },
           "span": {
             "line": 36,
             "col": 15,
             "endLine": 36,
-            "endCol": 21
+            "endCol": 30
           }
         },
         "routing": {
@@ -861,40 +821,20 @@
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 38,
-                        "col": 84,
-                        "endLine": 38,
-                        "endCol": 88
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "interrupt",
-                        "span": {
-                          "line": 38,
-                          "col": 90,
-                          "endLine": 38,
-                          "endCol": 101
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "interrupt",
                   "span": {
                     "line": 38,
                     "col": 82,
                     "endLine": 38,
-                    "endCol": 103
+                    "endCol": 93
                   }
                 },
                 "span": {
                   "line": 38,
                   "col": 75,
                   "endLine": 38,
-                  "endCol": 103
+                  "endCol": 93
                 }
               }
             },
@@ -978,40 +918,20 @@
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 39,
-                        "col": 70,
-                        "endLine": 39,
-                        "endCol": 74
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "digest",
-                        "span": {
-                          "line": 39,
-                          "col": 76,
-                          "endLine": 39,
-                          "endCol": 84
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "digest",
                   "span": {
                     "line": 39,
                     "col": 68,
                     "endLine": 39,
-                    "endCol": 86
+                    "endCol": 76
                   }
                 },
                 "span": {
                   "line": 39,
                   "col": 61,
                   "endLine": 39,
-                  "endCol": 86
+                  "endCol": 76
                 }
               }
             },
@@ -1025,93 +945,24 @@
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 40,
-                        "col": 22,
-                        "endLine": 40,
-                        "endCol": 26
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "archive",
-                        "span": {
-                          "line": 40,
-                          "col": 28,
-                          "endLine": 40,
-                          "endCol": 37
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "archive",
                   "span": {
                     "line": 40,
                     "col": 20,
                     "endLine": 40,
-                    "endCol": 39
+                    "endCol": 29
                   }
                 },
                 "span": {
                   "line": 40,
                   "col": 13,
                   "endLine": 40,
-                  "endCol": 39
+                  "endCol": 29
                 }
               }
             }
           ]
-        }
-      },
-      {
-        "name": "review",
-        "span": {
-          "line": 44,
-          "col": 6,
-          "endLine": 44,
-          "endCol": 12
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "lane",
-                "span": {
-                  "line": 44,
-                  "col": 24,
-                  "endLine": 44,
-                  "endCol": 28
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "review",
-                  "span": {
-                    "line": 44,
-                    "col": 30,
-                    "endLine": 44,
-                    "endCol": 38
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 44,
-              "col": 22,
-              "endLine": 44,
-              "endCol": 40
-            }
-          },
-          "span": {
-            "line": 44,
-            "col": 15,
-            "endLine": 44,
-            "endCol": 40
-          }
         }
       }
     ]

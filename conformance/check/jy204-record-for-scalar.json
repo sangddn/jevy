@@ -1,0 +1,21 @@
+{
+  "description": "A record cannot satisfy a scalar output",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Lane = \"fast\" | \"slow\" | \"human\"\ninput { x: string amount: number }\noutput: Lane\nstart -> rules\nguard rules {\n  when input.amount > 100 -> return \"human\"\n  when input.amount < 0 -> refuse\n  else -> choose\n}\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return \"human\"\n  match result {\n    left -> return \"fast\"\n    right -> return { lane: \"slow\" }\n  }\n}\nleaf refuse { return \"human\" }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Return does not conform to output",
+        "span": {
+          "line": 17,
+          "col": 14,
+          "endLine": 17,
+          "endCol": 37
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -17,7 +17,8 @@
  *
  * Judgment responses:  {"answers":{"q":{"type":"bool","p":0.9}}, "provider"?, "model"?, "id"?, "usage"?}
  *                      choice/score answers use {"type":"choice","probabilities":{...}}
- * Escalation response: {"content":"<model JSON text>"} or {"value": <decoded JSON>}
+ * Escalation response: {"content":"<model JSON text>"} or {"value": <wire JSON>}
+ *                      (non-record answers travel in {"value":...}, so decoded form is {"value":{"value":...}})
  * Transport failure:   {"error":"timeout"|"network"|"http"|...|"aborted", "attempted"?: bool}
  *
  * Thread safety: all functions are reentrant; sessions are plain JSON values.
@@ -54,7 +55,7 @@ char *jevy_eval_step_json(const char *session_json, const char *response_json);
 /* Frees a string returned by any jevy_*_json function. NULL is ignored. */
 void jevy_free_string(char *value);
 
-/* Library version, e.g. "0.1.0". Static storage: do not free. */
+/* Library version, e.g. "0.2.0". Static storage: do not free. */
 const char *jevy_version(void);
 
 #ifdef __cplusplus

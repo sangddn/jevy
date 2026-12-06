@@ -165,6 +165,21 @@ judge read {
     }
 
     #[test]
+    fn scalar_outputs_cross_the_c_abi() {
+        let source = c(&FLOW
+            .replace("output { urgent: boolean }", "output: boolean")
+            .replace("return { urgent: true }", "return true")
+            .replace("return { urgent: false }", "return false"));
+        let checked = call(unsafe { jevy_check_json(source.as_ptr(), ptr::null()) });
+        assert!(checked.starts_with(r#"{"ok":true,"diagnostics":[]"#), "{checked}");
+        let started = call(unsafe { jevy_eval_start_json(source.as_ptr(), c(r#"{"text":"fire"}"#).as_ptr(), ptr::null()) });
+        let session = &started[started.find(r#"{"source""#).unwrap()..started.find(r#","step":"#).unwrap()];
+        let response = c(r#"{"answers":{"urgent":{"type":"bool","p":0.9}}}"#);
+        let done = call(unsafe { jevy_eval_step_json(c(session).as_ptr(), response.as_ptr()) });
+        assert!(done.contains(r#""status":"done","output":true"#), "{done}");
+    }
+
+    #[test]
     fn null_and_bad_arguments_are_reported_not_crashed() {
         let result = call(unsafe { jevy_check_json(ptr::null(), ptr::null()) });
         assert_eq!(result, r#"{"error":{"kind":"argument","message":"source must not be NULL"}}"#);

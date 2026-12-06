@@ -28,7 +28,13 @@ export function toMermaid(flow: CompiledFlow, options?: { trace?: ExecutionTrace
     lines.push(`  ${name}${shape}`);
     branchTargets(node).forEach(({ edge, target }, index) => {
       const to = target.kind === "goto" ? id.get(target.name)! : `${name}r${index}`;
-      if (target.kind === "return") lines.push(`  ${to}(("return"))`);
+      if (target.kind === "return") {
+        const { expr } = target;
+        const text = expr.kind === "literal" && typeof expr.value === "string"
+          ? "return " + (expr.value.trim() ? expr.value : JSON.stringify(expr.value))
+          : "return";
+        lines.push(`  ${to}((${label(text)}))`);
+      }
       const branch = visited?.kind === "guard"
         ? visited.matchedArm === "else" ? "else" : `when ${visited.matchedArm + 1}`
         : visited && "matchedBranch" in visited ? visited.matchedBranch : undefined;

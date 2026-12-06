@@ -8,7 +8,7 @@ This document describes the `.jevy` language, static checker, local probability 
 flow <Name> <MAJOR.MINOR.PATCH> { <header-entries> }
 [type <Alias> = <TypeExpr>]*
 input  { <fields> }
-output { <fields> }
+output: <TypeExpr>   // or record shorthand: output { <fields> }
 start -> <node-name>
 <node>+
 ```
@@ -35,7 +35,7 @@ Comments start with `//`. Commas between list entries are optional. String liter
 - Records: `{ field: Type, ... }`
 - Named aliases: `type Lane = "fast" | "slow"`
 
-Input fields accept `@sensitive` (prohibited in any model `state:` expression, `JY301`) and an optional literal default (`= 0`, `= false`, `= "us"`).
+Input fields accept an optional literal default (`= 0`, `= false`, `= "us"`). Only fields explicitly projected into a node's `state:` are sent to the model; note that execution traces still record returned outputs, and `includeState: true` (`--trace-state`) or `jevy render --input` include local input values when supplied.
 
 Optional values (`T?`) cannot be ordered (`<`, `<=`, `>`, `>=`), dereferenced (`.field`), or tested for membership without narrowing (`x != null`) or coalescing (`x ?? fallback`) (`JY203`).
 
@@ -60,8 +60,10 @@ Makes one System-1 / decision-model call over projected `state:` and routes on t
 Calls a larger model when a flow explicitly delegates an edge case:
 `model?`, `state`, `ask`, `returns: output | <Type>`, optional `max_output_tokens`, optional `then -> <target>`, required `on error -> <target>`.
 
+Strict structured-output APIs require a JSON object at the schema root: record answers travel as-is, while non-record answers (scalars, arrays, unions) are wrapped in `{ "value": <answer> }` on the wire and unwrapped after validation. For a scalar `"x"`, `mockAdapter` scripts `{ value: "x" }`, and the Rust/C/Python/WASM session API accepts `{"content": "{\"value\":\"x\"}"}` or `{"value": {"value": "x"}}`.
+
 ### `leaf <name>`
-Terminal node returning an output record: `leaf done { return { action: "ticket" } }`. Targets in `guard`, `judge`, and `match` may also inline `return { ... }` directly.
+Optional terminal node returning an output value, e.g. `leaf done { return "ticket" }` or `leaf done { return { action: "ticket", priority: 2 } }`. Targets in `guard`, `judge`, and `match` may also inline `return <expr>` directly; `leaf` is mainly useful when sharing a multi-field output record across several branches.
 
 ## 4. Expressions & Built-ins
 
@@ -130,9 +132,7 @@ A question passes its thresholds iff `confidence >= min_confidence` (when set) a
 | `JY203` | error | Un-narrowed optional (`T?`) value |
 | `JY204` | error | Return value does not conform to `output` schema |
 | `JY205` | error | Invalid question `default` literal |
-| `JY301` | error | `@sensitive` input enters model `state:` |
 | `JY302` | error | Host policy requires `data_collection: deny` |
-| `JY303` | warning | `@sensitive` input is declared but never read |
 | `JY401` | error | Worst-case call count exceeds `max_calls` |
 | `JY402` | error | Estimated worst-case cost exceeds `max_cost_usd` |
 | `JY403` / `JY404` | error / warning | Estimated state tokens exceed cap |

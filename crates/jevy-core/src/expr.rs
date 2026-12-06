@@ -89,22 +89,6 @@ pub fn path_of(expr: &Expr) -> Option<String> {
     }
 }
 
-/// Visits each maximal `input` path in `expr`.
-pub fn input_reads(expr: &Expr, visit: &mut dyn FnMut(&str, &Expr)) {
-    visit_expr(expr, &mut |node| match path_of(node) {
-        Some(path) if path == "input" || path.starts_with("input.") => {
-            visit(&path, node);
-            false
-        }
-        _ => true,
-    });
-}
-
-pub fn accesses_input(path: &str, field: &str) -> bool {
-    let sensitive = format!("input.{field}");
-    path == sensitive || path.starts_with(&format!("{sensitive}.")) || sensitive.starts_with(&format!("{path}."))
-}
-
 pub type Known = HashSet<String>;
 
 pub fn narrowed(test: &Expr, truth: bool, known: &Known) -> Known {

@@ -11,3 +11,16 @@ test("Mermaid highlights only the traversed edges", async () => {
   expect(graph).toContain("class entry,n0,n1,n1r2 taken");
   expect(graph).toContain("linkStyle 0,3,6 stroke:");
 });
+
+test("Mermaid keeps quotes around empty or whitespace-only string returns", () => {
+  const flow = checked([
+    "flow Empty 0.2.0 {}",
+    "input { blank: boolean }",
+    'output: "" | " "',
+    "start -> check",
+    'guard check { when input.blank -> return "" else -> return " " }',
+  ].join("\n"));
+  const graph = toMermaid(flow);
+  expect(graph).toContain('return &#34;&#34;');
+  expect(graph).toContain('return &#34; &#34;');
+});

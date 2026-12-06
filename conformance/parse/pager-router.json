@@ -1,6 +1,6 @@
 {
   "description": "AST of examples/pager-router.jevy",
-  "source": "flow PagerRouter 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput { action: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\" }\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> page_oncall\n  on error -> page_oncall\n  route {\n    when security -> page_security\n    when data_loss -> page_oncall\n    when customers_hit and input.deploy_age_min <= 30 -> roll_back\n    when customers_hit and input.tier == 1 -> page_oncall\n    when flapping -> snooze\n    else -> ticket\n  }\n}\n\nleaf page_security { return { action: \"page_security\" } }\nleaf page_oncall { return { action: \"page_oncall\" } }\nleaf roll_back { return { action: \"roll_back\" } }\nleaf snooze { return { action: \"snooze\" } }\nleaf ticket { return { action: \"ticket\" } }\n",
+  "source": "flow PagerRouter 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\"\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> return \"page_oncall\"\n  on error -> return \"page_oncall\"\n  route {\n    when security -> return \"page_security\"\n    when data_loss -> return \"page_oncall\"\n    when customers_hit and input.deploy_age_min <= 30 -> return \"roll_back\"\n    when customers_hit and input.tier == 1 -> return \"page_oncall\"\n    when flapping -> return \"snooze\"\n    else -> return \"ticket\"\n  }\n}\n",
   "expected": {
     "name": "PagerRouter",
     "span": {
@@ -9,7 +9,7 @@
       "endLine": 1,
       "endCol": 17
     },
-    "version": "0.1.0",
+    "version": "0.2.0",
     "header": [
       {
         "name": "max_calls",
@@ -40,8 +40,7 @@
             "endLine": 6,
             "endCol": 16
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "tier",
@@ -59,8 +58,7 @@
             "endLine": 7,
             "endCol": 15
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "deploy_age_min",
@@ -78,83 +76,70 @@
             "endLine": 8,
             "endCol": 25
           }
-        },
-        "sensitive": false
+        }
       }
     ],
-    "output": [
-      {
-        "name": "action",
-        "span": {
-          "line": 11,
-          "col": 10,
-          "endLine": 11,
-          "endCol": 16
-        },
-        "type": {
-          "kind": "union",
-          "members": [
-            {
-              "kind": "literal",
-              "value": "page_security",
-              "span": {
-                "line": 11,
-                "col": 18,
-                "endLine": 11,
-                "endCol": 33
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "page_oncall",
-              "span": {
-                "line": 11,
-                "col": 36,
-                "endLine": 11,
-                "endCol": 49
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "roll_back",
-              "span": {
-                "line": 11,
-                "col": 52,
-                "endLine": 11,
-                "endCol": 63
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "snooze",
-              "span": {
-                "line": 11,
-                "col": 66,
-                "endLine": 11,
-                "endCol": 74
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "ticket",
-              "span": {
-                "line": 11,
-                "col": 77,
-                "endLine": 11,
-                "endCol": 85
-              }
-            }
-          ],
+    "output": {
+      "kind": "union",
+      "members": [
+        {
+          "kind": "literal",
+          "value": "page_security",
           "span": {
             "line": 11,
-            "col": 18,
+            "col": 9,
             "endLine": 11,
-            "endCol": 85
+            "endCol": 24
           }
         },
-        "sensitive": false
+        {
+          "kind": "literal",
+          "value": "page_oncall",
+          "span": {
+            "line": 11,
+            "col": 27,
+            "endLine": 11,
+            "endCol": 40
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "roll_back",
+          "span": {
+            "line": 11,
+            "col": 43,
+            "endLine": 11,
+            "endCol": 54
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "snooze",
+          "span": {
+            "line": 11,
+            "col": 57,
+            "endLine": 11,
+            "endCol": 65
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "ticket",
+          "span": {
+            "line": 11,
+            "col": 68,
+            "endLine": 11,
+            "endCol": 76
+          }
+        }
+      ],
+      "span": {
+        "line": 11,
+        "col": 9,
+        "endLine": 11,
+        "endCol": 76
       }
-    ],
+    },
     "start": {
       "name": "read_alert",
       "span": {
@@ -304,23 +289,41 @@
           }
         ],
         "uncertain": {
-          "kind": "goto",
-          "name": "page_oncall",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "page_oncall",
+            "span": {
+              "line": 24,
+              "col": 26,
+              "endLine": 24,
+              "endCol": 39
+            }
+          },
           "span": {
             "line": 24,
             "col": 19,
             "endLine": 24,
-            "endCol": 30
+            "endCol": 39
           }
         },
         "error": {
-          "kind": "goto",
-          "name": "page_oncall",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "page_oncall",
+            "span": {
+              "line": 25,
+              "col": 22,
+              "endLine": 25,
+              "endCol": 35
+            }
+          },
           "span": {
             "line": 25,
             "col": 15,
             "endLine": 25,
-            "endCol": 26
+            "endCol": 35
           }
         },
         "routing": {
@@ -344,13 +347,22 @@
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "page_security",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "page_security",
+                  "span": {
+                    "line": 27,
+                    "col": 29,
+                    "endLine": 27,
+                    "endCol": 44
+                  }
+                },
                 "span": {
                   "line": 27,
                   "col": 22,
                   "endLine": 27,
-                  "endCol": 35
+                  "endCol": 44
                 }
               }
             },
@@ -372,13 +384,22 @@
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "page_oncall",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "page_oncall",
+                  "span": {
+                    "line": 28,
+                    "col": 30,
+                    "endLine": 28,
+                    "endCol": 43
+                  }
+                },
                 "span": {
                   "line": 28,
                   "col": 23,
                   "endLine": 28,
-                  "endCol": 34
+                  "endCol": 43
                 }
               }
             },
@@ -450,13 +471,22 @@
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "roll_back",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "roll_back",
+                  "span": {
+                    "line": 29,
+                    "col": 65,
+                    "endLine": 29,
+                    "endCol": 76
+                  }
+                },
                 "span": {
                   "line": 29,
                   "col": 58,
                   "endLine": 29,
-                  "endCol": 67
+                  "endCol": 76
                 }
               }
             },
@@ -528,13 +558,22 @@
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "page_oncall",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "page_oncall",
+                  "span": {
+                    "line": 30,
+                    "col": 54,
+                    "endLine": 30,
+                    "endCol": 67
+                  }
+                },
                 "span": {
                   "line": 30,
                   "col": 47,
                   "endLine": 30,
-                  "endCol": 58
+                  "endCol": 67
                 }
               }
             },
@@ -556,13 +595,22 @@
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "snooze",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "snooze",
+                  "span": {
+                    "line": 31,
+                    "col": 29,
+                    "endLine": 31,
+                    "endCol": 37
+                  }
+                },
                 "span": {
                   "line": 31,
                   "col": 22,
                   "endLine": 31,
-                  "endCol": 28
+                  "endCol": 37
                 }
               }
             },
@@ -574,262 +622,26 @@
                 "endCol": 9
               },
               "target": {
-                "kind": "goto",
-                "name": "ticket",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "ticket",
+                  "span": {
+                    "line": 32,
+                    "col": 20,
+                    "endLine": 32,
+                    "endCol": 28
+                  }
+                },
                 "span": {
                   "line": 32,
                   "col": 13,
                   "endLine": 32,
-                  "endCol": 19
+                  "endCol": 28
                 }
               }
             }
           ]
-        }
-      },
-      {
-        "name": "page_security",
-        "span": {
-          "line": 36,
-          "col": 6,
-          "endLine": 36,
-          "endCol": 19
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "action",
-                "span": {
-                  "line": 36,
-                  "col": 31,
-                  "endLine": 36,
-                  "endCol": 37
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "page_security",
-                  "span": {
-                    "line": 36,
-                    "col": 39,
-                    "endLine": 36,
-                    "endCol": 54
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 36,
-              "col": 29,
-              "endLine": 36,
-              "endCol": 56
-            }
-          },
-          "span": {
-            "line": 36,
-            "col": 22,
-            "endLine": 36,
-            "endCol": 56
-          }
-        }
-      },
-      {
-        "name": "page_oncall",
-        "span": {
-          "line": 37,
-          "col": 6,
-          "endLine": 37,
-          "endCol": 17
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "action",
-                "span": {
-                  "line": 37,
-                  "col": 29,
-                  "endLine": 37,
-                  "endCol": 35
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "page_oncall",
-                  "span": {
-                    "line": 37,
-                    "col": 37,
-                    "endLine": 37,
-                    "endCol": 50
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 37,
-              "col": 27,
-              "endLine": 37,
-              "endCol": 52
-            }
-          },
-          "span": {
-            "line": 37,
-            "col": 20,
-            "endLine": 37,
-            "endCol": 52
-          }
-        }
-      },
-      {
-        "name": "roll_back",
-        "span": {
-          "line": 38,
-          "col": 6,
-          "endLine": 38,
-          "endCol": 15
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "action",
-                "span": {
-                  "line": 38,
-                  "col": 27,
-                  "endLine": 38,
-                  "endCol": 33
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "roll_back",
-                  "span": {
-                    "line": 38,
-                    "col": 35,
-                    "endLine": 38,
-                    "endCol": 46
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 38,
-              "col": 25,
-              "endLine": 38,
-              "endCol": 48
-            }
-          },
-          "span": {
-            "line": 38,
-            "col": 18,
-            "endLine": 38,
-            "endCol": 48
-          }
-        }
-      },
-      {
-        "name": "snooze",
-        "span": {
-          "line": 39,
-          "col": 6,
-          "endLine": 39,
-          "endCol": 12
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "action",
-                "span": {
-                  "line": 39,
-                  "col": 24,
-                  "endLine": 39,
-                  "endCol": 30
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "snooze",
-                  "span": {
-                    "line": 39,
-                    "col": 32,
-                    "endLine": 39,
-                    "endCol": 40
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 39,
-              "col": 22,
-              "endLine": 39,
-              "endCol": 42
-            }
-          },
-          "span": {
-            "line": 39,
-            "col": 15,
-            "endLine": 39,
-            "endCol": 42
-          }
-        }
-      },
-      {
-        "name": "ticket",
-        "span": {
-          "line": 40,
-          "col": 6,
-          "endLine": 40,
-          "endCol": 12
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "action",
-                "span": {
-                  "line": 40,
-                  "col": 24,
-                  "endLine": 40,
-                  "endCol": 30
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "ticket",
-                  "span": {
-                    "line": 40,
-                    "col": 32,
-                    "endLine": 40,
-                    "endCol": 40
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 40,
-              "col": 22,
-              "endLine": 40,
-              "endCol": 42
-            }
-          },
-          "span": {
-            "line": 40,
-            "col": 15,
-            "endLine": 40,
-            "endCol": 42
-          }
         }
       }
     ]

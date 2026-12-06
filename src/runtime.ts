@@ -1,14 +1,14 @@
 import { AdapterError, type JudgmentAdapter, type JudgmentQuestion, type JudgmentRequest, type JudgmentUsage, type EscalationAdapter, type EscalateRequest } from "./adapters/types.js";
-import type { Arm, Expr, Target } from "./ast.js";
+import type { Arm, Target } from "./ast.js";
 import { compileFlow, type CompiledFlow, type CompiledNode, type CompiledQuestion, type CompilePolicy } from "./check.js";
 import { dictionary, sha256, tokenEstimate, withoutSpans } from "./data.js";
 import type { Diagnostic } from "./diagnostics.js";
-import { accessesInput, evaluate, inputReads, type EvalScope } from "./expr.js";
+import { evaluate, type EvalScope } from "./expr.js";
 import { passesThresholds, type NormalizedAnswer, type Observation, type QuestionObservation } from "./normalize.js";
 import { JEVY_META } from "./meta.js";
 import { describeExpr } from "./trace.js";
 import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate } from "./pricing.js";
-import { validate, type Issue } from "./types.js";
+import { decodeEscalation, validate, type Issue } from "./types.js";
 
 export interface RunOptions {
   adapter: JudgmentAdapter;
@@ -18,7 +18,7 @@ export interface RunOptions {
   escalationModel?: string;
   signal?: AbortSignal;
   sessionId?: string;
-  /** Record non-sensitive projected values. The default trace only shows projection expressions. */
+  /** Record projected state values. The default trace only shows projection expressions. */
   includeState?: boolean;
 }
 export interface JevyResult<T> { output: T; trace: ExecutionTrace }
@@ -88,7 +88,7 @@ export type TraceStep =
   | (CallTrace & { kind: "judge"; answers: Record<string, TracedAnswer>; uncertainTriggered: boolean;
       failure?: { code: string; questions: string[]; details: Record<string, string>; request?: true } })
   | (CallTrace & { kind: "escalate"; succeeded: boolean; errorCode?: string; value?: unknown })
-  | { kind: "return"; nodeId: string; output: unknown; redacted?: true };
+  | { kind: "return"; nodeId: string; output: unknown };
 
 type JudgeNode = Extract<CompiledNode, { kind: "judge" }>;
 type EscalateNode = Extract<CompiledNode, { kind: "escalate" }>;
@@ -124,14 +124,6 @@ export function returnId(nodeId: string, branch: string): string {
 
 function nextId(nodeId: string, selection: Selection): string {
   return selection.target.kind === "goto" ? selection.target.name : returnId(nodeId, selection.branch);
-}
-
-function returnReadsSensitive(expr: Expr, flow: CompiledFlow): boolean {
-  const keys = flow.staticAnalysis.sensitiveFields;
-  if (!keys.length) return false;
-  let sensitive = false;
-  inputReads(expr, path => { sensitive ||= keys.some(key => accessesInput(path, key)); });
-  return sensitive;
 }
 
 function applyAnswer(question: CompiledQuestion, observation: QuestionObservation): TracedAnswer | undefined {
@@ -266,11 +258,9 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
       continue;
     }
 
-    const { expr } = selected.target;
-    const result = validate(flow.output, evaluate(expr, selected.scope), "output");
+    const result = validate(flow.output, evaluate(selected.target.expr, selected.scope), "output");
     if (!result.ok) throw new Error("Output violated compiler invariant");
-    const redacted = returnReadsSensitive(expr, flow);
-    receipt.steps.push({ kind: "return", nodeId, output: redacted ? null : result.value, ...(redacted ? { redacted: true } : {}) });
+    receipt.steps.push({ kind: "return", nodeId, output: result.value });
     return { output: result.value, receipt };
   }
 }
@@ -297,7 +287,8 @@ async function callHashes(call: Call): Promise<Hashes> {
       [name, orderedQuestion(q)]),
   }
     : { instructions: call.request.instructions, schema: call.request.schema,
-        maxOutputTokens: call.request.maxOutputTokens, schemaName: call.request.nodeId };
+        maxOutputTokens: call.request.maxOutputTokens, schemaName: call.request.nodeId,
+        unwrapped: call.node.answer.kind !== "record" };
   const stateSpec = call.node.state.map(({ name, value }) => [name, withoutSpans(value)]);
   const [nodeHash, stateHash] = await Promise.all([
     sha256({ kind: call.kind, model: call.request.model, provider: call.provider, ...(call.kind === "judge" ? { sessionId: call.request.sessionId } : {}), dataCollection: call.request.dataCollection, stateSpec, ...wire }),
@@ -355,7 +346,7 @@ async function liveResult(call: Call, options: RunOptions, hashes: Hashes): Prom
     recordMetadata(response);
     let decoded: unknown;
     try { decoded = JSON.parse(response.content); } catch { throw new AdapterError("bad_json"); }
-    const validated = validate(call.node.answer, decoded, "strict");
+    const validated = decodeEscalation(call.node.answer, decoded);
     return { ...metrics(), kind: call.kind,
       result: validated.ok ? { value: validated.value } : { errorCode: "schema_violation" } };
   } catch (error) {
@@ -372,10 +363,10 @@ const flowHashes = new WeakMap<CompiledFlow, Promise<string>>();
 function flowHash(flow: CompiledFlow): Promise<string> {
   const known = flowHashes.get(flow);
   if (known) return known;
-  const { staticAnalysis: { sensitiveFields }, ...semantic } = flow;
+  const { staticAnalysis: _analysis, ...semantic } = flow;
   const nodes = Object.fromEntries(Object.entries(flow.nodes).map(([name, node]) => [name, node.kind === "judge"
     ? { ...node, questions: node.questions.map(q => ({ ...q, spec: orderedQuestion(q.spec) })) } : node]));
-  const hash = sha256(withoutSpans({ ...semantic, nodes, sensitiveFields }));
+  const hash = sha256(withoutSpans({ ...semantic, nodes }));
   flowHashes.set(flow, hash);
   return hash;
 }

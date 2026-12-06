@@ -1,6 +1,6 @@
 {
   "description": "Runs of examples/pr-review-gate.jevy",
-  "source": "flow PrReviewGate 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput { lane: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\" }\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return { lane: \"security_review\" }\n  when input.has_migration or input.lines_changed > 400 -> human_review\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> human_review\n  on error -> human_review\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return { lane: \"request_changes\" }\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: \"auto_approve\" }\n    else -> human_review\n  }\n}\n\nleaf human_review { return { lane: \"human_review\" } }\n",
+  "source": "flow PrReviewGate 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\"\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return \"security_review\"\n  when input.has_migration or input.lines_changed > 400 -> return \"human_review\"\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> return \"human_review\"\n  on error -> return \"human_review\"\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return \"request_changes\"\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return \"auto_approve\"\n    else -> return \"human_review\"\n  }\n}\n",
   "options": {
     "model": "mock",
     "escalationModel": "mock",
@@ -46,9 +46,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "auto_approve"
-        },
+        "output": "auto_approve",
         "trace": {
           "steps": [
             {
@@ -139,16 +137,14 @@
             {
               "kind": "return",
               "nodeId": "evaluate_change",
-              "output": {
-                "lane": "auto_approve"
-              }
+              "output": "auto_approve"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -167,9 +163,7 @@
       },
       "responses": {},
       "expected": {
-        "output": {
-          "lane": "security_review"
-        },
+        "output": "security_review",
         "trace": {
           "steps": [
             {
@@ -187,16 +181,14 @@
             {
               "kind": "return",
               "nodeId": "hard_rules",
-              "output": {
-                "lane": "security_review"
-              }
+              "output": "security_review"
             }
           ],
           "totalCostUsd": 0,
           "judgeCalls": 0,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -214,9 +206,7 @@
       },
       "responses": {},
       "expected": {
-        "output": {
-          "lane": "security_review"
-        },
+        "output": "security_review",
         "trace": {
           "steps": [
             {
@@ -234,16 +224,14 @@
             {
               "kind": "return",
               "nodeId": "hard_rules",
-              "output": {
-                "lane": "security_review"
-              }
+              "output": "security_review"
             }
           ],
           "totalCostUsd": 0,
           "judgeCalls": 0,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -262,9 +250,7 @@
       },
       "responses": {},
       "expected": {
-        "output": {
-          "lane": "human_review"
-        },
+        "output": "human_review",
         "trace": {
           "steps": [
             {
@@ -281,21 +267,19 @@
                   "taken": true
                 }
               ],
-              "next": "human_review"
+              "next": "hard_rules:return:when 2"
             },
             {
               "kind": "return",
-              "nodeId": "human_review",
-              "output": {
-                "lane": "human_review"
-              }
+              "nodeId": "hard_rules",
+              "output": "human_review"
             }
           ],
           "totalCostUsd": 0,
           "judgeCalls": 0,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -314,9 +298,7 @@
       },
       "responses": {},
       "expected": {
-        "output": {
-          "lane": "human_review"
-        },
+        "output": "human_review",
         "trace": {
           "steps": [
             {
@@ -333,21 +315,19 @@
                   "taken": true
                 }
               ],
-              "next": "human_review"
+              "next": "hard_rules:return:when 2"
             },
             {
               "kind": "return",
-              "nodeId": "human_review",
-              "output": {
-                "lane": "human_review"
-              }
+              "nodeId": "hard_rules",
+              "output": "human_review"
             }
           ],
           "totalCostUsd": 0,
           "judgeCalls": 0,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -390,9 +370,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "request_changes"
-        },
+        "output": "request_changes",
         "trace": {
           "steps": [
             {
@@ -479,16 +457,14 @@
             {
               "kind": "return",
               "nodeId": "evaluate_change",
-              "output": {
-                "lane": "request_changes"
-              }
+              "output": "request_changes"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -531,9 +507,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "request_changes"
-        },
+        "output": "request_changes",
         "trace": {
           "steps": [
             {
@@ -620,16 +594,14 @@
             {
               "kind": "return",
               "nodeId": "evaluate_change",
-              "output": {
-                "lane": "request_changes"
-              }
+              "output": "request_changes"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -672,9 +644,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "human_review"
-        },
+        "output": "human_review",
         "trace": {
           "steps": [
             {
@@ -764,21 +734,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "else",
-              "next": "human_review"
+              "next": "evaluate_change:return:else"
             },
             {
               "kind": "return",
-              "nodeId": "human_review",
-              "output": {
-                "lane": "human_review"
-              }
+              "nodeId": "evaluate_change",
+              "output": "human_review"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -821,9 +789,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "human_review"
-        },
+        "output": "human_review",
         "trace": {
           "steps": [
             {
@@ -905,21 +871,19 @@
               ],
               "uncertainTriggered": true,
               "matchedBranch": "on uncertain",
-              "next": "human_review"
+              "next": "evaluate_change:return:on uncertain"
             },
             {
               "kind": "return",
-              "nodeId": "human_review",
-              "output": {
-                "lane": "human_review"
-              }
+              "nodeId": "evaluate_change",
+              "output": "human_review"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -942,9 +906,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "human_review"
-        },
+        "output": "human_review",
         "trace": {
           "steps": [
             {
@@ -998,7 +960,7 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "on error",
-              "next": "human_review",
+              "next": "evaluate_change:return:on error",
               "failure": {
                 "code": "network",
                 "questions": [
@@ -1014,17 +976,15 @@
             },
             {
               "kind": "return",
-              "nodeId": "human_review",
-              "output": {
-                "lane": "human_review"
-              }
+              "nodeId": "evaluate_change",
+              "output": "human_review"
             }
           ],
           "totalCostUsd": null,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PrReviewGate",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     }

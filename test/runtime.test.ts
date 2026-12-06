@@ -81,19 +81,30 @@ test("oversized UTF-8 state does not call the adapter or claim upstream cost", a
   expect(adapter.calls).toHaveLength(0);
 });
 
-test("sensitive canary can be read locally without entering any request or trace", async () => {
-  const source = simple.replace("x: string", "x: string = \"fallback\" token: string @sensitive")
+test("only the state allowlist reaches the model; local reads stay out of requests and projections", async () => {
+  const source = simple.replace("x: string", "x: string = \"fallback\" token: string")
     .replace("start -> choose", 'start -> rules\nguard rules { when input.token == "" -> return { value: "deny" } else -> choose }')
     .replace('value: "left"', "value: lower(input.token)");
   const adapter = mockAdapter({ judge: { choose: { result: choice("left") } } });
-  const token = "sensitive-canary-not-on-wire";
+  const token = "local-canary-not-on-wire";
   const result = await jevy(source, { token, extra: "extra-canary" }, { adapter, includeState: true });
   expect(result.output).toEqual({ value: token });
   expect(adapter.calls[0].state).toEqual({ x: "fallback" });
   expect(JSON.stringify(adapter.calls)).not.toContain(token);
-  expect(JSON.stringify(result.trace)).not.toContain(token);
-  expect(formatTrace(result.trace)).not.toContain(token);
-  expect(result.trace.steps.at(-1)).toMatchObject({ kind: "return", output: null, redacted: true });
+  expect(result.trace.steps[1]).toMatchObject({ kind: "judge", projection: [{ name: "x", expression: "input.x", value: "fallback" }] });
+  expect(result.trace.steps.at(-1)).toEqual({ kind: "return", nodeId: "choose", output: { value: token } });
+});
+
+test("scalar outputs run end to end and print in the trace", async () => {
+  const source = simple.replace("output { value: string }", 'output: "left" | "right" | "error"')
+    .replace(/return \{ value: ("\w+") \}/g, "return $1");
+  const adapter = mockAdapter({ judge: { choose: { result: choice("right") } } });
+  const { output, trace } = await jevy(source, { x: "a" }, { adapter });
+  expect(output).toBe("right");
+  expect(trace.steps.at(-1)).toEqual({ kind: "return", nodeId: "choose", output: "right" });
+  expect(formatTrace(trace)).toContain('Exit  "right"');
+  const failed = await jevy(source, { x: "a" }, { adapter: mockAdapter({ judge: { choose: new AdapterError("timeout") } }) });
+  expect(failed.output).toBe("error");
 });
 
 test("required field validation happens before any adapter call", async () => {

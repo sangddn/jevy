@@ -1,0 +1,19 @@
+{
+  "description": "output takes an inline literal union",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Lane = \"fast\" | \"slow\" | \"human\"\ninput { x: string amount: number }\noutput: \"fast\" | \"slow\" | \"human\"\nstart -> rules\nguard rules {\n  when input.amount > 100 -> return \"human\"\n  when input.amount < 0 -> refuse\n  else -> choose\n}\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } }\n  on error -> return \"human\"\n  match result {\n    left -> return \"fast\"\n    right -> return \"slow\"\n  }\n}\nleaf refuse { return \"human\" }\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 1,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.000087444,
+      "worstCaseLatencyMs": 273,
+      "estimateModels": [
+        "typesafe/jev-1.14"
+      ],
+      "nodeCount": 3
+    }
+  }
+}

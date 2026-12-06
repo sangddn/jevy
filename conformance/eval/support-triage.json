@@ -1,6 +1,6 @@
 {
   "description": "Runs of examples/support-triage.jevy",
-  "source": "flow SupportTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput {\n  lane: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n      | \"retention_offer\" | \"answer_and_continue\"\n}\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> handoff\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return { lane: \"fraud_team\" }\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> handoff\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> handoff\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return { lane: \"instant_refund\" }\n    when wants_refund and input.refund_eligible -> return { lane: \"refunds_review\" }\n    when input.active_subscription and wants_cancel and open_to_offer -> return { lane: \"retention_offer\" }\n    else -> return { lane: \"answer_and_continue\" }\n  }\n}\n\nleaf handoff {\n  return { lane: \"hand_to_person\" }\n}\n",
+  "source": "flow SupportTriage 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n  | \"retention_offer\" | \"answer_and_continue\"\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> return \"hand_to_person\"\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return \"fraud_team\"\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> return \"hand_to_person\"\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> return \"hand_to_person\"\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return \"instant_refund\"\n    when wants_refund and input.refund_eligible -> return \"refunds_review\"\n    when input.active_subscription and wants_cancel and open_to_offer -> return \"retention_offer\"\n    else -> return \"answer_and_continue\"\n  }\n}\n",
   "options": {
     "model": "mock",
     "escalationModel": "mock",
@@ -54,9 +54,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "instant_refund"
-        },
+        "output": "instant_refund",
         "trace": {
           "steps": [
             {
@@ -163,16 +161,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "instant_refund"
-              }
+              "output": "instant_refund"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -223,9 +219,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "fraud_team"
-        },
+        "output": "fraud_team",
         "trace": {
           "steps": [
             {
@@ -320,16 +314,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "fraud_team"
-              }
+              "output": "fraud_team"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -380,9 +372,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "hand_to_person"
-        },
+        "output": "hand_to_person",
         "trace": {
           "steps": [
             {
@@ -476,21 +466,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 2",
-              "next": "handoff"
+              "next": "ticket:return:when 2"
             },
             {
               "kind": "return",
-              "nodeId": "handoff",
-              "output": {
-                "lane": "hand_to_person"
-              }
+              "nodeId": "ticket",
+              "output": "hand_to_person"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -541,9 +529,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "hand_to_person"
-        },
+        "output": "hand_to_person",
         "trace": {
           "steps": [
             {
@@ -637,21 +623,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 2",
-              "next": "handoff"
+              "next": "ticket:return:when 2"
             },
             {
               "kind": "return",
-              "nodeId": "handoff",
-              "output": {
-                "lane": "hand_to_person"
-              }
+              "nodeId": "ticket",
+              "output": "hand_to_person"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -702,9 +686,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "instant_refund"
-        },
+        "output": "instant_refund",
         "trace": {
           "steps": [
             {
@@ -811,16 +793,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "instant_refund"
-              }
+              "output": "instant_refund"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -871,9 +851,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "refunds_review"
-        },
+        "output": "refunds_review",
         "trace": {
           "steps": [
             {
@@ -984,16 +962,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "refunds_review"
-              }
+              "output": "refunds_review"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1044,9 +1020,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "refunds_review"
-        },
+        "output": "refunds_review",
         "trace": {
           "steps": [
             {
@@ -1157,16 +1131,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "refunds_review"
-              }
+              "output": "refunds_review"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1216,9 +1188,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "refunds_review"
-        },
+        "output": "refunds_review",
         "trace": {
           "steps": [
             {
@@ -1329,16 +1299,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "refunds_review"
-              }
+              "output": "refunds_review"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1389,9 +1357,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "answer_and_continue"
-        },
+        "output": "answer_and_continue",
         "trace": {
           "steps": [
             {
@@ -1510,16 +1476,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "answer_and_continue"
-              }
+              "output": "answer_and_continue"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1570,9 +1534,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "retention_offer"
-        },
+        "output": "retention_offer",
         "trace": {
           "steps": [
             {
@@ -1687,16 +1649,14 @@
             {
               "kind": "return",
               "nodeId": "ticket",
-              "output": {
-                "lane": "retention_offer"
-              }
+              "output": "retention_offer"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1747,9 +1707,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "hand_to_person"
-        },
+        "output": "hand_to_person",
         "trace": {
           "steps": [
             {
@@ -1847,21 +1805,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 3",
-              "next": "handoff"
+              "next": "ticket:return:when 3"
             },
             {
               "kind": "return",
-              "nodeId": "handoff",
-              "output": {
-                "lane": "hand_to_person"
-              }
+              "nodeId": "ticket",
+              "output": "hand_to_person"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1911,9 +1867,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "hand_to_person"
-        },
+        "output": "hand_to_person",
         "trace": {
           "steps": [
             {
@@ -1994,7 +1948,7 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "on error",
-              "next": "handoff",
+              "next": "ticket:return:on error",
               "failure": {
                 "code": "refusal",
                 "questions": [
@@ -2007,17 +1961,15 @@
             },
             {
               "kind": "return",
-              "nodeId": "handoff",
-              "output": {
-                "lane": "hand_to_person"
-              }
+              "nodeId": "ticket",
+              "output": "hand_to_person"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -2064,9 +2016,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "hand_to_person"
-        },
+        "output": "hand_to_person",
         "trace": {
           "steps": [
             {
@@ -2147,7 +2097,7 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "on error",
-              "next": "handoff",
+              "next": "ticket:return:on error",
               "failure": {
                 "code": "missing_answer",
                 "questions": [
@@ -2160,17 +2110,15 @@
             },
             {
               "kind": "return",
-              "nodeId": "handoff",
-              "output": {
-                "lane": "hand_to_person"
-              }
+              "nodeId": "ticket",
+              "output": "hand_to_person"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -2188,9 +2136,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "hand_to_person"
-        },
+        "output": "hand_to_person",
         "trace": {
           "steps": [
             {
@@ -2220,7 +2166,7 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "on error",
-              "next": "handoff",
+              "next": "ticket:return:on error",
               "failure": {
                 "code": "timeout",
                 "questions": [
@@ -2244,17 +2190,15 @@
             },
             {
               "kind": "return",
-              "nodeId": "handoff",
-              "output": {
-                "lane": "hand_to_person"
-              }
+              "nodeId": "ticket",
+              "output": "hand_to_person"
             }
           ],
           "totalCostUsd": null,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "SupportTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },

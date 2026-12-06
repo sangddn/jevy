@@ -1,6 +1,6 @@
 {
   "description": "Runs of examples/pager-router.jevy",
-  "source": "flow PagerRouter 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput { action: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\" }\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> page_oncall\n  on error -> page_oncall\n  route {\n    when security -> page_security\n    when data_loss -> page_oncall\n    when customers_hit and input.deploy_age_min <= 30 -> roll_back\n    when customers_hit and input.tier == 1 -> page_oncall\n    when flapping -> snooze\n    else -> ticket\n  }\n}\n\nleaf page_security { return { action: \"page_security\" } }\nleaf page_oncall { return { action: \"page_oncall\" } }\nleaf roll_back { return { action: \"roll_back\" } }\nleaf snooze { return { action: \"snooze\" } }\nleaf ticket { return { action: \"ticket\" } }\n",
+  "source": "flow PagerRouter 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  alert: string\n  tier: number\n  deploy_age_min: number\n}\n\noutput: \"page_security\" | \"page_oncall\" | \"roll_back\" | \"snooze\" | \"ticket\"\nstart -> read_alert\n\n// The model reads the alert text. Tier and deploy age never leave your process.\njudge read_alert {\n  state: [input.alert]\n  min_confidence: 0.6\n  security: bool { ask: \"Does this look like a security incident?\" }\n  data_loss: bool { ask: \"Could data be lost or corrupted?\" }\n  customers_hit: bool { ask: \"Are real customers failing right now?\" }\n  flapping: bool { ask: \"Does this read like a noisy check that flaps on its own?\" }\n\n  // When unsure, wake a person.\n  on uncertain -> return \"page_oncall\"\n  on error -> return \"page_oncall\"\n  route {\n    when security -> return \"page_security\"\n    when data_loss -> return \"page_oncall\"\n    when customers_hit and input.deploy_age_min <= 30 -> return \"roll_back\"\n    when customers_hit and input.tier == 1 -> return \"page_oncall\"\n    when flapping -> return \"snooze\"\n    else -> return \"ticket\"\n  }\n}\n",
   "options": {
     "model": "mock",
     "escalationModel": "mock",
@@ -45,9 +45,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "roll_back"
-        },
+        "output": "roll_back",
         "trace": {
           "steps": [
             {
@@ -127,21 +125,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 3",
-              "next": "roll_back"
+              "next": "read_alert:return:when 3"
             },
             {
               "kind": "return",
-              "nodeId": "roll_back",
-              "output": {
-                "action": "roll_back"
-              }
+              "nodeId": "read_alert",
+              "output": "roll_back"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -183,9 +179,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "page_security"
-        },
+        "output": "page_security",
         "trace": {
           "steps": [
             {
@@ -257,21 +251,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 1",
-              "next": "page_security"
+              "next": "read_alert:return:when 1"
             },
             {
               "kind": "return",
-              "nodeId": "page_security",
-              "output": {
-                "action": "page_security"
-              }
+              "nodeId": "read_alert",
+              "output": "page_security"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -313,9 +305,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "page_oncall"
-        },
+        "output": "page_oncall",
         "trace": {
           "steps": [
             {
@@ -391,21 +381,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 2",
-              "next": "page_oncall"
+              "next": "read_alert:return:when 2"
             },
             {
               "kind": "return",
-              "nodeId": "page_oncall",
-              "output": {
-                "action": "page_oncall"
-              }
+              "nodeId": "read_alert",
+              "output": "page_oncall"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -447,9 +435,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "roll_back"
-        },
+        "output": "roll_back",
         "trace": {
           "steps": [
             {
@@ -529,21 +515,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 3",
-              "next": "roll_back"
+              "next": "read_alert:return:when 3"
             },
             {
               "kind": "return",
-              "nodeId": "roll_back",
-              "output": {
-                "action": "roll_back"
-              }
+              "nodeId": "read_alert",
+              "output": "roll_back"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -585,9 +569,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "page_oncall"
-        },
+        "output": "page_oncall",
         "trace": {
           "steps": [
             {
@@ -671,21 +653,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 4",
-              "next": "page_oncall"
+              "next": "read_alert:return:when 4"
             },
             {
               "kind": "return",
-              "nodeId": "page_oncall",
-              "output": {
-                "action": "page_oncall"
-              }
+              "nodeId": "read_alert",
+              "output": "page_oncall"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -727,9 +707,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "ticket"
-        },
+        "output": "ticket",
         "trace": {
           "steps": [
             {
@@ -821,21 +799,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "else",
-              "next": "ticket"
+              "next": "read_alert:return:else"
             },
             {
               "kind": "return",
-              "nodeId": "ticket",
-              "output": {
-                "action": "ticket"
-              }
+              "nodeId": "read_alert",
+              "output": "ticket"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -877,9 +853,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "snooze"
-        },
+        "output": "snooze",
         "trace": {
           "steps": [
             {
@@ -967,21 +941,19 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "when 5",
-              "next": "snooze"
+              "next": "read_alert:return:when 5"
             },
             {
               "kind": "return",
-              "nodeId": "snooze",
-              "output": {
-                "action": "snooze"
-              }
+              "nodeId": "read_alert",
+              "output": "snooze"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1023,9 +995,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "page_oncall"
-        },
+        "output": "page_oncall",
         "trace": {
           "steps": [
             {
@@ -1097,21 +1067,19 @@
               ],
               "uncertainTriggered": true,
               "matchedBranch": "on uncertain",
-              "next": "page_oncall"
+              "next": "read_alert:return:on uncertain"
             },
             {
               "kind": "return",
-              "nodeId": "page_oncall",
-              "output": {
-                "action": "page_oncall"
-              }
+              "nodeId": "read_alert",
+              "output": "page_oncall"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -1152,9 +1120,7 @@
         }
       },
       "expected": {
-        "output": {
-          "action": "page_oncall"
-        },
+        "output": "page_oncall",
         "trace": {
           "steps": [
             {
@@ -1217,7 +1183,7 @@
               ],
               "uncertainTriggered": false,
               "matchedBranch": "on error",
-              "next": "page_oncall",
+              "next": "read_alert:return:on error",
               "failure": {
                 "code": "refusal",
                 "questions": [
@@ -1230,17 +1196,15 @@
             },
             {
               "kind": "return",
-              "nodeId": "page_oncall",
-              "output": {
-                "action": "page_oncall"
-              }
+              "nodeId": "read_alert",
+              "output": "page_oncall"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "PagerRouter",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     }

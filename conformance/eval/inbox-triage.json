@@ -1,6 +1,6 @@
 {
   "description": "Runs of examples/inbox-triage.jevy",
-  "source": "flow InboxTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput { lane: \"interrupt\" | \"digest\" | \"archive\" | \"review\" }\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return { lane: \"interrupt\" }\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return { lane: \"archive\" }\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> review\n  on error -> review\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return { lane: \"interrupt\" }\n    when action_needed or reply_expected or urgency >= 1 -> return { lane: \"digest\" }\n    else -> return { lane: \"archive\" }\n  }\n}\n\nleaf review { return { lane: \"review\" } }\n",
+  "source": "flow InboxTriage 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput: \"interrupt\" | \"digest\" | \"archive\" | \"review\"\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return \"interrupt\"\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return \"archive\"\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> return \"review\"\n  on error -> return \"review\"\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return \"interrupt\"\n    when action_needed or reply_expected or urgency >= 1 -> return \"digest\"\n    else -> return \"archive\"\n  }\n}\n",
   "options": {
     "model": "mock",
     "escalationModel": "mock",
@@ -48,9 +48,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "interrupt"
-        },
+        "output": "interrupt",
         "trace": {
           "steps": [
             {
@@ -149,16 +147,14 @@
             {
               "kind": "return",
               "nodeId": "classify_message",
-              "output": {
-                "lane": "interrupt"
-              }
+              "output": "interrupt"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -206,9 +202,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "interrupt"
-        },
+        "output": "interrupt",
         "trace": {
           "steps": [
             {
@@ -309,16 +303,14 @@
             {
               "kind": "return",
               "nodeId": "classify_message",
-              "output": {
-                "lane": "interrupt"
-              }
+              "output": "interrupt"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -334,9 +326,7 @@
       },
       "responses": {},
       "expected": {
-        "output": {
-          "lane": "interrupt"
-        },
+        "output": "interrupt",
         "trace": {
           "steps": [
             {
@@ -354,16 +344,14 @@
             {
               "kind": "return",
               "nodeId": "inbox_rules",
-              "output": {
-                "lane": "interrupt"
-              }
+              "output": "interrupt"
             }
           ],
           "totalCostUsd": 0,
           "judgeCalls": 0,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -379,9 +367,7 @@
       },
       "responses": {},
       "expected": {
-        "output": {
-          "lane": "archive"
-        },
+        "output": "archive",
         "trace": {
           "steps": [
             {
@@ -403,16 +389,14 @@
             {
               "kind": "return",
               "nodeId": "inbox_rules",
-              "output": {
-                "lane": "archive"
-              }
+              "output": "archive"
             }
           ],
           "totalCostUsd": 0,
           "judgeCalls": 0,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -457,9 +441,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "digest"
-        },
+        "output": "digest",
         "trace": {
           "steps": [
             {
@@ -562,16 +544,14 @@
             {
               "kind": "return",
               "nodeId": "classify_message",
-              "output": {
-                "lane": "digest"
-              }
+              "output": "digest"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -616,9 +596,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "archive"
-        },
+        "output": "archive",
         "trace": {
           "steps": [
             {
@@ -725,16 +703,14 @@
             {
               "kind": "return",
               "nodeId": "classify_message",
-              "output": {
-                "lane": "archive"
-              }
+              "output": "archive"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     },
@@ -779,9 +755,7 @@
         }
       },
       "expected": {
-        "output": {
-          "lane": "review"
-        },
+        "output": "review",
         "trace": {
           "steps": [
             {
@@ -875,21 +849,19 @@
               ],
               "uncertainTriggered": true,
               "matchedBranch": "on uncertain",
-              "next": "review"
+              "next": "classify_message:return:on uncertain"
             },
             {
               "kind": "return",
-              "nodeId": "review",
-              "output": {
-                "lane": "review"
-              }
+              "nodeId": "classify_message",
+              "output": "review"
             }
           ],
           "totalCostUsd": 0.000021,
           "judgeCalls": 1,
           "escalateCalls": 0,
           "flowName": "InboxTriage",
-          "flowVersion": "0.1.0"
+          "flowVersion": "0.2.0"
         }
       }
     }

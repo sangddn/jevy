@@ -127,7 +127,7 @@ class Parser {
     this.expect("input");
     const input = this.fields();
     this.expect("output");
-    const output = this.fields();
+    const output = this.outputType();
     this.expect("start");
     this.expect("->");
     const start = this.name(true);
@@ -146,11 +146,17 @@ class Parser {
       const field = this.name();
       this.expect(":");
       const type = this.type();
-      const sensitive = this.eat("@");
-      if (sensitive) this.expect("sensitive");
       const value = this.eat("=") ? this.literal() : undefined;
-      return { ...field, type, sensitive, default: value };
+      return { ...field, type, default: value };
     });
+  }
+
+  /** `output: Type` declares any output type; `output { ... }` is shorthand for a record. */
+  private outputType(): TypeExpr {
+    if (this.eat(":")) return this.type();
+    if (!this.at("{")) this.error('":" or "{"');
+    const { span } = this.peek();
+    return { kind: "record", fields: this.fields(), span: this.span(span) };
   }
 
   private type(): TypeExpr {

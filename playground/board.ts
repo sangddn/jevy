@@ -72,6 +72,8 @@ function tipContent(title: string, body: string, meta?: string): HTMLElement {
 // ── Flow shape ──────────────────────────────────────────────────────────────
 
 function exitLabel(expr: Expr): string {
+  if (expr.kind === "literal" && typeof expr.value === "string")
+    return expr.value.trim() ? expr.value : JSON.stringify(expr.value);
   if (expr.kind === "record" && expr.fields.length && expr.fields.every(f => f.value.kind === "literal"))
     return expr.fields.map(f => String((f.value as Extract<Expr, { kind: "literal" }>).value)).join(" · ");
   return describeExpr(expr);

@@ -5,6 +5,8 @@ description: Write, edit, typecheck, test, and visualize .jevy decision flows. L
 
 # jevy Authoring Skill
 
+Last updated: 2026-12-06 (jevy v0.2.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
+
 `jevy` is a small, statically checked DSL for hybrid decision logic: deterministic rules (`tier == 1`, `deploy_age_min <= 30`) combined with System-1 / decision-model calls (TypeSafe Jev, OpenAI `gpt-6-luna`, Gemini Decision 1) in one self-contained file.
 
 ## Workflow
@@ -16,10 +18,10 @@ description: Write, edit, typecheck, test, and visualize .jevy decision flows. L
 
 ## Syntax Cheat Sheet
 
-Every `.jevy` file has five sections in order: `flow`, optional `type` aliases, `input`, `output`, `start -> <node>`, and one or more nodes (`guard`, `judge`, `escalate`, `leaf`).
+Every `.jevy` file has five sections in order: `flow`, optional `type` aliases, `input`, `output`, `start -> <node>`, and one or more nodes (`guard`, `judge`, `escalate`, optional `leaf`).
 
 ```jevy
-flow PagerRouter 0.1.0 {
+flow PagerRouter 0.2.0 {
   max_calls: 1
   // Optional header fields:
   // max_cost_usd: 0.01
@@ -36,23 +38,22 @@ input {
   alert: string
   tier: number
   deploy_age_min: number
-  customer_email: string @sensitive   // blocked from entering model state (JY301)
   retries: number = 0                 // optional literal default
 }
 
-output {
-  action: "page_security" | "page_oncall" | "roll_back" | "snooze" | "ticket"
-}
+// Any type works here (scalar union, primitive, alias, optional, array, or record).
+// For a multi-field record, you can also use shorthand: output { action: ..., priority: number }
+output: "page_security" | "page_oncall" | "roll_back" | "snooze" | "ticket"
 
 start -> hard_rules
 
 // Deterministic short-circuit before any model call.
 guard hard_rules {
-  when input.tier == 0 -> return { action: "page_security" }
+  when input.tier == 0 -> return "page_security"
   else -> read_alert
 }
 
-// System-1 / decision-model call. Only fields in `state` leave your process.
+// System-1 / decision-model call. Only fields listed in `state` leave your process.
 judge read_alert {
   state: [input.alert]                // or object form: state: { msg: input.alert }
   min_confidence: 0.6                 // optional node-level default (0..1)
@@ -75,25 +76,24 @@ judge read_alert {
   //   levels ["Can wait", "Today", "Right now"]   // <= 10 levels for OpenAI Luna
   // }
 
-  on uncertain -> page_oncall         // required unless every question has a default or handles uncertainty
-  on error -> page_oncall             // provider errors / refusals route here
+  on uncertain -> return "page_oncall"   // required unless every question has a default or handles uncertainty
+  on error -> return "page_oncall"       // provider errors / refusals route here
 
   route {
-    when security -> return { action: "page_security" }
-    when customers_hit and input.deploy_age_min <= 30 -> roll_back
-    when customers_hit and input.tier == 1 -> page_oncall
-    else -> ticket
+    when security -> return "page_security"
+    when customers_hit and input.deploy_age_min <= 30 -> return "roll_back"
+    when customers_hit and input.tier == 1 -> return "page_oncall"
+    else -> return "ticket"
   }
   // Alternative to `route` for a `choice` question (exhaustive, checked by JY103):
   // match severity {
-  //   low -> ticket
-  //   high -> page_oncall
+  //   low -> return "ticket"
+  //   high -> return "page_oncall"
   // }
 }
 
-leaf page_oncall { return { action: "page_oncall" } }
-leaf roll_back { return { action: "roll_back" } }
-leaf ticket { return { action: "ticket" } }
+// Optional reusable terminal node when several branches share a multi-field output record:
+// leaf escalate_ticket { return { action: "ticket", priority: 2 } }
 ```
 
 ## Expressions & Question Properties
@@ -109,7 +109,7 @@ leaf ticket { return { action: "ticket" } }
 
 ## Common Mistakes to Avoid
 
-1. **Passing `@sensitive` fields in `state:`** — triggers `JY301`. Keep sensitive fields out of `state`; use them only in local `guard`/`route` expressions.
+1. **Over-sharing fields in `state:`** — `state:` is an explicit allowlist for model requests. Only project the fields the model needs to judge; keep IDs, tiers, thresholds, and sensitive fields out of `state:` and use them only in local `guard`/`route` rules. (Returned outputs still appear in local traces, so avoid returning raw sensitive inputs if traces are logged.)
 2. **Omitting `on uncertain` / `on error` / `default`** — triggers `JY106`. Every question must have a defined fallback path if the model is uncertain or refuses.
 3. **Writing policy logic inside `ask:` strings** — keep `ask:` to one narrow factual/semantic question about the state. Put thresholds, tiers, and business rules in `guard` / `route`.
 4. **Using template interpolation in `ask:`** — prompt strings are always literal (`JY501`); pass dynamic data through `state:`.
@@ -128,7 +128,6 @@ leaf ticket { return { action: "ticket" } }
 | `JY105` | Threshold cannot affect routing | Add `on uncertain`, a `default`, or check `.confident` |
 | `JY106` | Missing fallback on uncertainty/error | Add `on uncertain`, `on error`, or per-question `default` |
 | `JY201`–`JY204` | Scope, type, null-narrowing, or output mismatch | Narrow `T?` with `!= null`; match `output` schema |
-| `JY301` | `@sensitive` field enters model `state` | Remove sensitive field from `state:` |
 | `JY401`–`JY402` | Worst-case calls or cost exceeds header budget | Raise `max_calls`/`max_cost_usd` or prune calls |
 
 For full grammar, confidence math, and adapter details, read `docs/reference.md`.

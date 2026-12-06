@@ -24,8 +24,7 @@
       "estimateModels": [
         "local/custom"
       ],
-      "nodeCount": 1,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

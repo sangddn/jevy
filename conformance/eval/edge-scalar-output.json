@@ -1,0 +1,765 @@
+{
+  "description": "Edge semantics: scalar-output",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Lane = \"fast\" | \"slow\" | \"human\"\ninput { x: string amount: number }\noutput: Lane\nstart -> rules\nguard rules {\n  when input.amount > 100 -> return \"human\"\n  when input.amount < 0 -> refuse\n  else -> choose\n}\njudge choose {\n  state: [input.x]\n  result: choice { ask: \"Pick a lane.\" options { left: \"Left\" right: \"Right\" } min_confidence: 0.75 }\n  on uncertain -> second_pass\n  on error -> return \"human\"\n  match result {\n    left -> return \"fast\"\n    right -> return \"slow\"\n  }\n}\nleaf refuse { return \"human\" }\nescalate second_pass { state: [input.x] ask: \"Try again.\" returns: output on error -> return \"human\" }\n",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "guard returns a scalar without the model",
+      "input": {
+        "x": "a",
+        "amount": 500
+      },
+      "responses": {},
+      "expected": {
+        "output": "human",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": true
+                }
+              ],
+              "next": "rules:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "rules",
+              "output": "human"
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "guard reaches a scalar leaf",
+      "input": {
+        "x": "a",
+        "amount": -1
+      },
+      "responses": {},
+      "expected": {
+        "output": "human",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": 1,
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": false
+                },
+                {
+                  "text": "when input.amount < 0",
+                  "taken": true
+                }
+              ],
+              "next": "refuse"
+            },
+            {
+              "kind": "return",
+              "nodeId": "refuse",
+              "output": "human"
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "match returns a scalar",
+      "input": {
+        "x": "a",
+        "amount": 5
+      },
+      "options": {
+        "includeState": true
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.025000000000000022,
+                "right": 0.975
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": "slow",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": false
+                },
+                {
+                  "text": "when input.amount < 0",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "choose"
+            },
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.975,
+                  "margin": 0.95,
+                  "entropy": 0.16866093149667033,
+                  "probabilities": {
+                    "left": 0.025000000000000022,
+                    "right": 0.975
+                  },
+                  "label": "right",
+                  "confidence": 0.95,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x",
+                  "value": "a"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "match result = \"right\"",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "right",
+              "next": "choose:return:right"
+            },
+            {
+              "kind": "return",
+              "nodeId": "choose",
+              "output": "slow"
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "judgment error returns a scalar",
+      "input": {
+        "x": "a",
+        "amount": 5
+      },
+      "responses": {
+        "choose": {
+          "error": "timeout"
+        }
+      },
+      "expected": {
+        "output": "human",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": false
+                },
+                {
+                  "text": "when input.amount < 0",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "choose"
+            },
+            {
+              "responseModel": null,
+              "responseId": null,
+              "provider": "mock",
+              "costUsd": null,
+              "inputTokens": null,
+              "outputTokens": null,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {},
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "on error",
+              "next": "choose:return:on error",
+              "failure": {
+                "code": "timeout",
+                "questions": [
+                  "result"
+                ],
+                "details": {
+                  "result": "timeout"
+                },
+                "request": true
+              }
+            },
+            {
+              "kind": "return",
+              "nodeId": "choose",
+              "output": "human"
+            }
+          ],
+          "totalCostUsd": null,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "escalation answer is unwrapped from its envelope",
+      "input": {
+        "x": "a",
+        "amount": 5
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.65,
+                "right": 0.35
+              }
+            }
+          }
+        },
+        "second_pass": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "{\"value\":\"slow\"}"
+        }
+      },
+      "expected": {
+        "output": "slow",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": false
+                },
+                {
+                  "text": "when input.amount < 0",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "choose"
+            },
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.65,
+                  "margin": 0.30000000000000004,
+                  "entropy": 0.934068055375491,
+                  "probabilities": {
+                    "left": 0.65,
+                    "right": 0.35
+                  },
+                  "label": "left",
+                  "confidence": 0.30000000000000004,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "second_pass"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "value": "slow",
+              "kind": "escalate",
+              "nodeId": "second_pass",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "then",
+                  "taken": true
+                }
+              ],
+              "succeeded": true,
+              "matchedBranch": "then",
+              "next": "second_pass:return:then"
+            },
+            {
+              "kind": "return",
+              "nodeId": "second_pass",
+              "output": "slow"
+            }
+          ],
+          "totalCostUsd": 0.000042,
+          "judgeCalls": 1,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "bare scalar escalation is a schema violation",
+      "input": {
+        "x": "a",
+        "amount": 5
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.65,
+                "right": 0.35
+              }
+            }
+          }
+        },
+        "second_pass": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "\"slow\""
+        }
+      },
+      "expected": {
+        "output": "human",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": false
+                },
+                {
+                  "text": "when input.amount < 0",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "choose"
+            },
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.65,
+                  "margin": 0.30000000000000004,
+                  "entropy": 0.934068055375491,
+                  "probabilities": {
+                    "left": 0.65,
+                    "right": 0.35
+                  },
+                  "label": "left",
+                  "confidence": 0.30000000000000004,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "second_pass"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "errorCode": "schema_violation",
+              "kind": "escalate",
+              "nodeId": "second_pass",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "succeeded": false,
+              "matchedBranch": "on error",
+              "next": "second_pass:return:on error"
+            },
+            {
+              "kind": "return",
+              "nodeId": "second_pass",
+              "output": "human"
+            }
+          ],
+          "totalCostUsd": 0.000042,
+          "judgeCalls": 1,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "escalation outside the union is a schema violation",
+      "input": {
+        "x": "a",
+        "amount": 5
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "typesafe/jev-1.14",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "result": {
+              "type": "choice",
+              "probabilities": {
+                "left": 0.65,
+                "right": 0.35
+              }
+            }
+          }
+        },
+        "second_pass": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "{\"value\":\"wire\"}"
+        }
+      },
+      "expected": {
+        "output": "human",
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "rules",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when input.amount > 100",
+                  "taken": false
+                },
+                {
+                  "text": "when input.amount < 0",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "choose"
+            },
+            {
+              "responseModel": "typesafe/jev-1.14",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "typesafe/jev-1.14",
+              "answers": {
+                "result": {
+                  "p": 0.65,
+                  "margin": 0.30000000000000004,
+                  "entropy": 0.934068055375491,
+                  "probabilities": {
+                    "left": 0.65,
+                    "right": 0.35
+                  },
+                  "label": "left",
+                  "confidence": 0.30000000000000004,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "second_pass"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "errorCode": "schema_violation",
+              "kind": "escalate",
+              "nodeId": "second_pass",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "succeeded": false,
+              "matchedBranch": "on error",
+              "next": "second_pass:return:on error"
+            },
+            {
+              "kind": "return",
+              "nodeId": "second_pass",
+              "output": "human"
+            }
+          ],
+          "totalCostUsd": 0.000042,
+          "judgeCalls": 1,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

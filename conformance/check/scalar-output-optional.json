@@ -1,0 +1,17 @@
+{
+  "description": "output: string? admits null",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput: string?\nstart -> a\nleaf a { return null }\n",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 0,
+      "worstCaseCostUsd": 0,
+      "worstCaseLatencyMs": 1,
+      "estimateModels": [],
+      "nodeCount": 1
+    }
+  }
+}

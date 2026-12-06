@@ -2,10 +2,10 @@ import { readFile } from "node:fs/promises";
 import { compileFlow, formatDiagnostic, type MockAnswer, type MockScript } from "../src/index.js";
 
 const catalog = [
-  ["support-triage", "SupportTriage", "support", { lane: "instant_refund" }],
-  ["inbox-triage", "InboxTriage", "inbox", { lane: "interrupt" }],
-  ["pr-review-gate", "PrReviewGate", "pr", { lane: "auto_approve" }],
-  ["pager-router", "PagerRouter", "pager", { action: "roll_back" }],
+  ["support-triage", "SupportTriage", "support", "instant_refund"],
+  ["inbox-triage", "InboxTriage", "inbox", "interrupt"],
+  ["pr-review-gate", "PrReviewGate", "pr", "auto_approve"],
+  ["pager-router", "PagerRouter", "pager", "roll_back"],
 ] as const;
 
 export const examples = await Promise.all(catalog.map(async ([file, name, prefix, exit]) => {

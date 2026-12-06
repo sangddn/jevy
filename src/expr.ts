@@ -31,11 +31,6 @@ export function inputReads(expr: Expr, visit: (path: string, expr: Expr) => void
   });
 }
 
-export function accessesInput(path: string, field: string): boolean {
-  const sensitive = "input." + field;
-  return path === sensitive || path.startsWith(sensitive + ".") || sensitive.startsWith(path + ".");
-}
-
 export function narrowed(test: Expr, truth: boolean, known: ReadonlySet<string>): ReadonlySet<string> {
   if (test.kind !== "binary") return known;
   if (test.op === "and" && truth) return narrowed(test.right, truth, narrowed(test.left, truth, known));

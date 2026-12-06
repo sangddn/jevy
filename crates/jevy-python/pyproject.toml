@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "jevy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Statically checked decision flows. The model reads; your code decides."
 readme = { text = "Python bindings for jevy-core, the sans-IO core of the jevy decision-flow language.", content-type = "text/plain" }
 license = { text = "MIT" }

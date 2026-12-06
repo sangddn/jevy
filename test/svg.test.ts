@@ -8,7 +8,7 @@ const numbers = (svg: string) => [...svg.replace(/<defs>[\s\S]*<\/defs>/, "").ma
 test.each(examples)("$name renders statically and as a traced run in both layouts", async example => {
   const flow = checked(example.source);
   const { trace } = await runFlow(flow, example.input, { adapter: mockAdapter(example.script) });
-  const exit = Object.values(example.exit)[0];
+  const exit = example.exit;
   for (const layout of ["wide", "tall"] as const) {
     const plain = renderFlowSvg(flow, { layout });
     const run = renderFlowSvg(flow, { input: example.input, trace, layout });
@@ -52,4 +52,37 @@ guard rules {
   expect(svg).not.toContain("<script>");
   expect(svg).toContain("a&lt;b");
   expect(svg).toContain("c&amp;d");
+});
+
+test("scalar string returns label their exit without quotes", async () => {
+  const flow = checked(`flow Scalar 0.2.0 { max_calls: 1 }
+input { amount: number }
+output: "approve" | "deny"
+start -> rules
+guard rules {
+  when input.amount > 3 -> return "deny"
+  else -> return "approve"
+}`);
+  for (const [amount, exit] of [[5, "deny"], [1, "approve"]] as const) {
+    const { output, trace } = await runFlow(flow, { amount }, { adapter: mockAdapter({}) });
+    expect(output).toBe(exit);
+    const svg = renderFlowSvg(flow, { input: { amount }, trace });
+    expect(svg).toContain(`→ ${exit}`);
+    expect(svg).not.toContain("→ &quot;");
+    expect(svg).not.toContain(">&quot;");
+  }
+});
+
+test("empty and whitespace-only string returns keep quotes in SVG labels", () => {
+  const flow = checked(`flow Blank 0.2.0 {}
+input { blank: boolean }
+output: "" | " "
+start -> rules
+guard rules {
+  when input.blank -> return ""
+  else -> return " "
+}`);
+  const svg = renderFlowSvg(flow);
+  expect(svg).toContain("→ </tspan>&quot;&quot;");
+  expect(svg).toContain("→ </tspan>&quot; &quot;");
 });

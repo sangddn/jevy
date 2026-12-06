@@ -2,7 +2,7 @@
 // rules that decide. Pure string building with no DOM and no dependencies, so it runs in Node and browsers.
 import type { Expr, Target } from "./ast.js";
 import type { CompiledFlow, CompiledNode, CompiledQuestion } from "./check.js";
-import { accessesInput, evaluate, inputReads, visitExpr } from "./expr.js";
+import { evaluate, inputReads, visitExpr } from "./expr.js";
 import type { ExecutionTrace, TraceStep } from "./runtime.js";
 import { describeExpr } from "./trace.js";
 import { fieldType, members, type Type } from "./types.js";
@@ -149,10 +149,12 @@ interface Group {
   fired?: string;
   final: boolean;
 }
-interface Fact { path: string; name: string; type?: Type; value: unknown; known: boolean; sensitive: boolean }
+interface Fact { path: string; name: string; type?: Type; value: unknown; known: boolean }
 interface Projection { label: string; type?: Type; value: unknown; known: boolean }
 
 function exitLabel(expr: Expr): string {
+  if (expr.kind === "literal" && typeof expr.value === "string")
+    return expr.value.trim() ? expr.value : JSON.stringify(expr.value);
   if (expr.kind === "record" && expr.fields.length && expr.fields.every(f => f.value.kind === "literal"))
     return expr.fields.map(f => String((f.value as Extract<Expr, { kind: "literal" }>).value)).join(" · ");
   return describeExpr(expr);
@@ -269,14 +271,12 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
     }
   }
 
-  const sensitive = flow.staticAnalysis.sensitiveFields;
   const facts: Fact[] = [];
   const tests = groups.flatMap(g => g.rows.map(r => r.test).filter((t): t is Expr => t !== undefined));
   for (const test of tests) inputReads(test, path => {
     if (path === "input" || sent.has(path) || facts.some(f => f.path === path)) return;
     const read = hasInput ? readPath(input, path) : { value: undefined, known: false };
-    facts.push({ path, name: path.slice("input.".length), type: inputType(flow, path), ...read,
-      sensitive: sensitive.some(key => accessesInput(path, key)) });
+    facts.push({ path, name: path.slice("input.".length), type: inputType(flow, path), ...read });
   });
   return { groups, models, projections, facts, traced: trace !== undefined, last };
 }
@@ -460,7 +460,7 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
     if (!view.facts.length) return undefined;
     const size = 13.5, inner = w - 40, measure = (s: string) => monoWidth(s, size);
     const rows = view.facts.map(f => {
-      const shown = f.sensitive ? "redacted" : f.known
+      const shown = f.known
         ? typeof f.value === "string" ? f.value : JSON.stringify(f.value) ?? "null" : typeName(f.type) || "?";
       const single = measure(f.name) + 16 + measure(shown) <= inner;
       return { f, shown: single ? shown : clip(shown, inner, measure), single };
@@ -477,7 +477,7 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
         add(text(r, b.y + 31.5, sizes.tall ? "bypasses the model" : "in-process", { mono: true, size: 11, fill: C.faint, anchor: "end" }));
         let y = b.y + 70;
         rows.forEach((row, i) => {
-          const valueStyle: TextOptions = row.f.known && !row.f.sensitive
+          const valueStyle: TextOptions = row.f.known
             ? { mono: true, size, weight: 650, fill: C.ink } : { mono: true, size, fill: C.faint };
           add(text(x, y, clip(row.f.name, inner, measure), { mono: true, size, weight: 450, fill: C.muted }));
           if (row.single) add(text(r, y, row.shown, { ...valueStyle, anchor: "end" }));
@@ -824,7 +824,7 @@ export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): 
   }
 
   const exit = options.trace?.steps.at(-1);
-  const verdict = exit?.kind === "return" && !exit.redacted ? ` Output: ${JSON.stringify(exit.output)}.` : "";
+  const verdict = exit?.kind === "return" ? ` Output: ${JSON.stringify(exit.output)}.` : "";
   const desc = `${flow.name} ${flow.version}: ${view.projections.length ? view.projections.map(p => p.label).join(", ") + " go to the model" : "no model input"}` +
     `${view.facts.length ? "; " + view.facts.map(f => f.name).join(", ") + " stay local" : ""}; ordered rules decide.${verdict}`;
   return `<svg xmlns="http://www.w3.org/2000/svg" class="jevy-flow" viewBox="0 0 ${W} ${n(H)}" width="${W}" height="${n(H)}" role="img" aria-labelledby="jv-t jv-d">

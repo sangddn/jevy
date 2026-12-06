@@ -12,10 +12,10 @@ cargo test -p jevy-core --test conformance
 
 | Directory | Files | Cases | What it pins |
 | --- | --- | --- | --- |
-| `check/` | 75 | 75 | `checkFlow`: every diagnostic (code, severity, message, span) in order, plus worst-case analysis. Covers all 30 codes `JY001`–`JY502` and all four examples. |
+| `check/` | 83 | 83 | `checkFlow`: every diagnostic (code, severity, message, span) in order, plus worst-case analysis. Covers all 28 codes `JY001`–`JY502` and all four examples. |
 | `parse/` | 4 | 4 | `parseFlow`: the full AST of each example, spans included. |
 | `normalize/` | 4 | 44 | `normalizeAnswer`: label, `p`, `confidence`, `margin`, `entropy`, `expected`, and every failure code. |
-| `eval/` | 11 | 59 | End-to-end runs: output plus the full trace (answers, rules, branches, costs) or the error. All four examples, plus edge semantics. |
+| `eval/` | 12 | 66 | End-to-end runs: output plus the full trace (answers, rules, branches, costs) or the error. All four examples, plus edge semantics. |
 
 ## Comparing
 

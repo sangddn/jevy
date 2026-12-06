@@ -4,7 +4,7 @@
 use crate::ast::*;
 use crate::diagnostics::{Diagnostic, Reporter, Span};
 use crate::expr::indexmap_lite::IndexMap;
-use crate::expr::{accesses_input, infer, input_reads, narrowed, visit_expr, Known, QuestionType, Scope};
+use crate::expr::{infer, narrowed, visit_expr, Known, QuestionType, Scope};
 use crate::json::{get, num, number_to_string, object, stringify, to_precision, token_estimate};
 use crate::normalize::QuestionSpec;
 use crate::parser::parse_flow;
@@ -25,7 +25,6 @@ pub struct StaticAnalysis {
     pub worst_case_latency_ms: f64,
     pub estimate_models: Vec<String>,
     pub node_count: usize,
-    pub sensitive_fields: Vec<String>,
 }
 
 impl StaticAnalysis {
@@ -38,7 +37,6 @@ impl StaticAnalysis {
             ("worstCaseLatencyMs", num(self.worst_case_latency_ms)),
             ("estimateModels", self.estimate_models.iter().map(|m| Value::from(m.clone())).collect()),
             ("nodeCount", Value::from(self.node_count)),
-            ("sensitiveFields", self.sensitive_fields.iter().map(|m| Value::from(m.clone())).collect()),
         ])
     }
 }
@@ -201,8 +199,6 @@ struct Inspector<'p> {
     pricing: PricingTable,
     estimates: HashMap<String, PricingRate>,
     estimate_models: Vec<String>,
-    sensitive: IndexMap<Span>,
-    read: HashSet<String>,
 }
 
 impl<'p> Inspector<'p> {
@@ -247,27 +243,8 @@ impl<'p> Inspector<'p> {
         self.estimates.insert(node.to_owned(), rate.expect("reference models are priced"));
     }
 
-    fn inspect_reads(&mut self, expr: &Expr, wire: bool) {
-        let keys: Vec<String> = self.sensitive.keys().cloned().collect();
-        let mut hits: Vec<(String, Span)> = Vec::new();
-        input_reads(expr, &mut |path, node| {
-            for name in &keys {
-                if accesses_input(path, name) {
-                    hits.push((name.clone(), node.span));
-                }
-            }
-        });
-        for (name, span) in hits {
-            self.read.insert(name.clone());
-            if wire {
-                self.report("JY301", format!("Sensitive input \"{name}\" cannot enter a model's state"), span);
-            }
-        }
-    }
-
     fn check_target_type(&mut self, target: &Target, scope: &Scope, output: &Ty, known: &Known) {
         let TargetKind::Return(expr) = &target.kind else { return };
-        self.inspect_reads(expr, false);
         let ty = infer(expr, scope, &mut self.reporter, known);
         if !is_subtype(&ty, output, true) {
             if is_subtype(&strip_nulls(&ty), output, true) {
@@ -288,7 +265,6 @@ impl<'p> Inspector<'p> {
                 self.check_target_type(&arm.target, scope, output, &Known::new());
                 continue;
             };
-            self.inspect_reads(test, false);
             let ty = infer(test, scope, &mut self.reporter, &Known::new());
             if !is_subtype(&ty, &boolean(), false) {
                 let optional = is_subtype(&strip_nulls(&ty), &boolean(), false);
@@ -349,8 +325,6 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         pricing,
         estimates: HashMap::new(),
         estimate_models: Vec::new(),
-        sensitive: IndexMap::new(),
-        read: HashSet::new(),
     };
     unique_names(header.iter().map(|e| (e.name.as_str(), e.span)), &mut ins.reporter, "JY004");
     unique_names(program.nodes.iter().map(|n| (n.name.as_str(), n.span)), &mut ins.reporter, "JY004");
@@ -435,51 +409,7 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
 
     let mut resolver = Resolver::new(&program.types, &mut ins.reporter);
     let input = resolver.record(&program.input, &mut ins.reporter);
-    let output = resolver.record(&program.output, &mut ins.reporter);
-    let aliases: HashMap<&str, &TypeExpr> = program.types.iter().map(|t| (t.name.as_str(), &t.value)).collect();
-    fn collect_sensitive(
-        expr: &TypeExpr,
-        key: &str,
-        seen: &HashSet<String>,
-        aliases: &HashMap<&str, &TypeExpr>,
-        out: &mut IndexMap<Span>,
-    ) {
-        match &expr.kind {
-            TypeExprKind::Record(fields) => {
-                for field in fields {
-                    let path = format!("{key}.{}", field.name);
-                    if field.sensitive {
-                        out.insert(path, field.span);
-                    } else {
-                        collect_sensitive(&field.ty, &path, seen, aliases, out);
-                    }
-                }
-            }
-            TypeExprKind::Union(members) => {
-                for member in members {
-                    collect_sensitive(member, key, seen, aliases, out);
-                }
-            }
-            TypeExprKind::Array(item) | TypeExprKind::Optional(item) => collect_sensitive(item, key, seen, aliases, out),
-            TypeExprKind::Alias(name) => {
-                if let Some(alias) = aliases.get(name.as_str()) {
-                    if !seen.contains(name) {
-                        let mut next = seen.clone();
-                        next.insert(name.clone());
-                        collect_sensitive(alias, key, &next, aliases, out);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    for field in &program.input {
-        if field.sensitive {
-            ins.sensitive.insert(field.name.clone(), field.span);
-        } else {
-            collect_sensitive(&field.ty, &field.name, &HashSet::new(), &aliases, &mut ins.sensitive);
-        }
-    }
+    let output = resolver.resolve(&program.output, &mut ins.reporter);
 
     let input_scope = Scope { input: input.clone(), answer: None, questions: None };
     let none = Known::new();
@@ -507,7 +437,6 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         };
         unique_names(state.iter().map(|e| (e.name.as_str(), e.span)), &mut ins.reporter, "JY009");
         for item in state {
-            ins.inspect_reads(&item.value, true);
             infer(&item.value, &input_scope, &mut ins.reporter, &none);
         }
 
@@ -546,7 +475,7 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
             let schema = if ins.reporter.has_errors() {
                 object(Vec::<(String, Value)>::new())
             } else {
-                emit_schema(&answer).ok_or(Failure::Internal)?
+                emit_schema(&escalation_wire(&answer)).ok_or(Failure::Internal)?
             };
             compiled.push((
                 node.name.clone(),
@@ -741,16 +670,6 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
             },
         ));
     }
-    let unread: Vec<(String, Span)> = ins
-        .sensitive
-        .iter()
-        .filter(|(name, _)| !ins.read.contains(*name))
-        .map(|(name, span)| (name.clone(), *span))
-        .collect();
-    for (name, span) in unread {
-        ins.report("JY303", format!("Sensitive input \"{name}\" is never read"), span);
-    }
-
     if ins.reporter.has_errors() {
         return Ok((ins.reporter.diagnostics, None));
     }
@@ -807,7 +726,6 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         worst_case_latency_ms,
         estimate_models: ins.estimate_models.clone(),
         node_count: program.nodes.len(),
-        sensitive_fields: ins.sensitive.keys().cloned().collect(),
     };
     let has_errors = ins.reporter.has_errors();
     let flow = CompiledFlow {

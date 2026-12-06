@@ -1,6 +1,6 @@
 {
   "name": "jevy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Compile and run statically checked decision flows with any judgment provider.",
   "type": "module",
   "license": "MIT",

@@ -5,21 +5,22 @@ exports[`'InboxTriage' runs against its public fixture and renders its flowchart
   entry(["start"])
   entry --> n0
   n0{"inbox_rules"}
-  n0r0(("return"))
+  n0r0(("return interrupt"))
   n0 -->|"when 1"| n0r0
-  n0r1(("return"))
+  n0r1(("return archive"))
   n0 -->|"when 2"| n0r1
   n0 -->|"else"| n1
   n1(["classify_message"])
-  n1 -->|"on uncertain"| n2
-  n1 -->|"on error"| n2
-  n1r2(("return"))
+  n1r0(("return review"))
+  n1 -->|"on uncertain"| n1r0
+  n1r1(("return review"))
+  n1 -->|"on error"| n1r1
+  n1r2(("return interrupt"))
   n1 -->|"when 1"| n1r2
-  n1r3(("return"))
+  n1r3(("return digest"))
   n1 -->|"when 2"| n1r3
-  n1r4(("return"))
+  n1r4(("return archive"))
   n1 -->|"else"| n1r4
-  n2(("review"))
 "
 `;
 
@@ -28,19 +29,22 @@ exports[`'PagerRouter' runs against its public fixture and renders its flowchart
   entry(["start"])
   entry --> n0
   n0(["read_alert"])
-  n0 -->|"on uncertain"| n2
-  n0 -->|"on error"| n2
-  n0 -->|"when 1"| n1
-  n0 -->|"when 2"| n2
-  n0 -->|"when 3"| n3
-  n0 -->|"when 4"| n2
-  n0 -->|"when 5"| n4
-  n0 -->|"else"| n5
-  n1(("page_security"))
-  n2(("page_oncall"))
-  n3(("roll_back"))
-  n4(("snooze"))
-  n5(("ticket"))
+  n0r0(("return page_oncall"))
+  n0 -->|"on uncertain"| n0r0
+  n0r1(("return page_oncall"))
+  n0 -->|"on error"| n0r1
+  n0r2(("return page_security"))
+  n0 -->|"when 1"| n0r2
+  n0r3(("return page_oncall"))
+  n0 -->|"when 2"| n0r3
+  n0r4(("return roll_back"))
+  n0 -->|"when 3"| n0r4
+  n0r5(("return page_oncall"))
+  n0 -->|"when 4"| n0r5
+  n0r6(("return snooze"))
+  n0 -->|"when 5"| n0r6
+  n0r7(("return ticket"))
+  n0 -->|"else"| n0r7
 "
 `;
 
@@ -49,19 +53,22 @@ exports[`'PrReviewGate' runs against its public fixture and renders its flowchar
   entry(["start"])
   entry --> n0
   n0{"hard_rules"}
-  n0r0(("return"))
+  n0r0(("return security_review"))
   n0 -->|"when 1"| n0r0
-  n0 -->|"when 2"| n2
+  n0r1(("return human_review"))
+  n0 -->|"when 2"| n0r1
   n0 -->|"else"| n1
   n1(["evaluate_change"])
-  n1 -->|"on uncertain"| n2
-  n1 -->|"on error"| n2
-  n1r2(("return"))
+  n1r0(("return human_review"))
+  n1 -->|"on uncertain"| n1r0
+  n1r1(("return human_review"))
+  n1 -->|"on error"| n1r1
+  n1r2(("return request_changes"))
   n1 -->|"when 1"| n1r2
-  n1r3(("return"))
+  n1r3(("return auto_approve"))
   n1 -->|"when 2"| n1r3
-  n1 -->|"else"| n2
-  n2(("human_review"))
+  n1r4(("return human_review"))
+  n1 -->|"else"| n1r4
 "
 `;
 
@@ -70,19 +77,21 @@ exports[`'SupportTriage' runs against its public fixture and renders its flowcha
   entry(["start"])
   entry --> n0
   n0(["ticket"])
-  n0 -->|"on error"| n1
-  n0r1(("return"))
+  n0r0(("return hand_to_person"))
+  n0 -->|"on error"| n0r0
+  n0r1(("return fraud_team"))
   n0 -->|"when 1"| n0r1
-  n0 -->|"when 2"| n1
-  n0 -->|"when 3"| n1
-  n0r4(("return"))
+  n0r2(("return hand_to_person"))
+  n0 -->|"when 2"| n0r2
+  n0r3(("return hand_to_person"))
+  n0 -->|"when 3"| n0r3
+  n0r4(("return instant_refund"))
   n0 -->|"when 4"| n0r4
-  n0r5(("return"))
+  n0r5(("return refunds_review"))
   n0 -->|"when 5"| n0r5
-  n0r6(("return"))
+  n0r6(("return retention_offer"))
   n0 -->|"when 6"| n0r6
-  n0r7(("return"))
+  n0r7(("return answer_and_continue"))
   n0 -->|"else"| n0r7
-  n1(("handoff"))
 "
 `;

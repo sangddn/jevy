@@ -224,7 +224,7 @@ impl Lexer {
                 self.advance();
             } else {
                 // JavaScript indexes UTF-16 units: an astral character fails on its high surrogate.
-                if !"{}[]():,.|?=<>@".contains(c) {
+                if !"{}[]():,.|?=<>".contains(c) {
                     let shown = if c.len_utf16() == 2 {
                         let mut units = [0u16; 2];
                         c.encode_utf16(&mut units);

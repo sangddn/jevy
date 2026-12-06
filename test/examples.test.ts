@@ -35,7 +35,7 @@ test.each([
   ["refusal", {}, { wants_refund: refusal }, "hand_to_person"],
 ] as const)("support handles %s", async (_name, input, overrides, lane) => {
   const adapter = mockAdapter({ judge: { ticket: { ...supportAnswers, ...overrides } } });
-  expect((await runFlow(supportFlow, { ...support.input, ...input }, { adapter })).output).toEqual({ lane });
+  expect((await runFlow(supportFlow, { ...support.input, ...input }, { adapter })).output).toEqual(lane);
 });
 
 test.each([
@@ -44,7 +44,7 @@ test.each([
 ] as const)("inbox guards bypass the model for %s", async (_name, input, lane) => {
   const adapter = mockAdapter({});
   const { output, trace } = await runFlow(inboxFlow, { ...inbox.input, ...input }, { adapter });
-  expect(output).toEqual({ lane });
+  expect(output).toEqual(lane);
   expect(trace.judgeCalls).toBe(0);
 });
 
@@ -56,7 +56,7 @@ test.each([
   const adapter = mockAdapter({ judge: { classify_message: {
     urgency: { type: "score", probabilities }, action_needed: bool(action), reply_expected: bool(0.04),
   } } });
-  expect((await runFlow(inboxFlow, inbox.input, { adapter })).output).toEqual({ lane });
+  expect((await runFlow(inboxFlow, inbox.input, { adapter })).output).toEqual(lane);
 });
 
 test.each([
@@ -67,7 +67,7 @@ test.each([
 ] as const)("PR guard handles %s without a model", async (_name, input, lane) => {
   const adapter = mockAdapter({});
   const { output, trace } = await runFlow(prFlow, { ...pr.input, ...input }, { adapter });
-  expect(output).toEqual({ lane });
+  expect(output).toEqual(lane);
   expect(trace.judgeCalls).toBe(0);
 });
 
@@ -80,13 +80,13 @@ test.each([
   const adapter = mockAdapter({ judge: { evaluate_change: {
     breaking_risk: bool(p), test_adequacy: { type: "choice", probabilities },
   } } });
-  expect((await runFlow(prFlow, { ...pr.input, lines_changed }, { adapter })).output).toEqual({ lane });
+  expect((await runFlow(prFlow, { ...pr.input, lines_changed }, { adapter })).output).toEqual(lane);
 });
 
 test("execution failure on a normal PR takes the dedicated human-review path", async () => {
   const adapter = mockAdapter({ judge: { evaluate_change: new AdapterError("network") } });
   const { output, trace } = await runFlow(prFlow, pr.input, { adapter });
-  expect(output).toEqual({ lane: "human_review" });
+  expect(output).toEqual("human_review");
   expect(trace.steps[1]).toMatchObject({ matchedBranch: "on error", failure: { code: "network" } });
 });
 
@@ -123,7 +123,7 @@ test.each([
   ["refusal", {}, { security: refusal }, "page_oncall"],
 ] as const)("pager handles %s", async (_name, input, overrides, action) => {
   const adapter = mockAdapter({ judge: { read_alert: { ...pagerAnswers, ...overrides } } });
-  expect((await runFlow(pagerFlow, { ...pager.input, ...input }, { adapter })).output).toEqual({ action });
+  expect((await runFlow(pagerFlow, { ...pager.input, ...input }, { adapter })).output).toEqual(action);
 });
 
 test("pager never sends tier or deploy age to the model", async () => {

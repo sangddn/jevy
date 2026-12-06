@@ -1,4 +1,4 @@
-flow SupportTriage 0.1.0 {
+flow SupportTriage 0.2.0 {
   max_calls: 1
 }
 
@@ -9,10 +9,8 @@ input {
   active_subscription: boolean
 }
 
-output {
-  lane: "fraud_team" | "hand_to_person" | "instant_refund" | "refunds_review"
-      | "retention_offer" | "answer_and_continue"
-}
+output: "fraud_team" | "hand_to_person" | "instant_refund" | "refunds_review"
+  | "retention_offer" | "answer_and_continue"
 
 start -> ticket
 
@@ -27,21 +25,17 @@ judge ticket {
   wants_cancel: bool { ask: "Does the customer ask to cancel their subscription?" }
   open_to_offer: bool { ask: "Does the customer indicate they may stay for a better offer?" }
 
-  on error -> handoff
+  on error -> return "hand_to_person"
   route {
     // A clear fraud report takes priority over lower-risk ambiguities.
-    when unauthorized and unauthorized.confident -> return { lane: "fraud_team" }
-    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> handoff
+    when unauthorized and unauthorized.confident -> return "fraud_team"
+    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> return "hand_to_person"
     when not unauthorized.confident or not wants_person.confident or not legal_threat.confident
-      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> handoff
+      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> return "hand_to_person"
     when wants_refund and input.refund_eligible and input.charge_cents != null
-      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return { lane: "instant_refund" }
-    when wants_refund and input.refund_eligible -> return { lane: "refunds_review" }
-    when input.active_subscription and wants_cancel and open_to_offer -> return { lane: "retention_offer" }
-    else -> return { lane: "answer_and_continue" }
+      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return "instant_refund"
+    when wants_refund and input.refund_eligible -> return "refunds_review"
+    when input.active_subscription and wants_cancel and open_to_offer -> return "retention_offer"
+    else -> return "answer_and_continue"
   }
-}
-
-leaf handoff {
-  return { lane: "hand_to_person" }
 }

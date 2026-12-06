@@ -1,6 +1,6 @@
 {
   "description": "AST of examples/pr-review-gate.jevy",
-  "source": "flow PrReviewGate 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput { lane: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\" }\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return { lane: \"security_review\" }\n  when input.has_migration or input.lines_changed > 400 -> human_review\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> human_review\n  on error -> human_review\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return { lane: \"request_changes\" }\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: \"auto_approve\" }\n    else -> human_review\n  }\n}\n\nleaf human_review { return { lane: \"human_review\" } }\n",
+  "source": "flow PrReviewGate 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\"\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return \"security_review\"\n  when input.has_migration or input.lines_changed > 400 -> return \"human_review\"\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> return \"human_review\"\n  on error -> return \"human_review\"\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return \"request_changes\"\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return \"auto_approve\"\n    else -> return \"human_review\"\n  }\n}\n",
   "expected": {
     "name": "PrReviewGate",
     "span": {
@@ -9,7 +9,7 @@
       "endLine": 1,
       "endCol": 18
     },
-    "version": "0.1.0",
+    "version": "0.2.0",
     "header": [
       {
         "name": "max_calls",
@@ -49,8 +49,7 @@
             "endLine": 6,
             "endCol": 26
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "lines_changed",
@@ -68,8 +67,7 @@
             "endLine": 7,
             "endCol": 24
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "touches_auth",
@@ -87,8 +85,7 @@
             "endLine": 8,
             "endCol": 24
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "has_migration",
@@ -106,8 +103,7 @@
             "endLine": 9,
             "endCol": 25
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "summary",
@@ -125,8 +121,7 @@
             "endLine": 10,
             "endCol": 18
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "test_summary",
@@ -144,73 +139,60 @@
             "endLine": 11,
             "endCol": 23
           }
-        },
-        "sensitive": false
+        }
       }
     ],
-    "output": [
-      {
-        "name": "lane",
-        "span": {
-          "line": 14,
-          "col": 10,
-          "endLine": 14,
-          "endCol": 14
-        },
-        "type": {
-          "kind": "union",
-          "members": [
-            {
-              "kind": "literal",
-              "value": "auto_approve",
-              "span": {
-                "line": 14,
-                "col": 16,
-                "endLine": 14,
-                "endCol": 30
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "request_changes",
-              "span": {
-                "line": 14,
-                "col": 33,
-                "endLine": 14,
-                "endCol": 50
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "security_review",
-              "span": {
-                "line": 14,
-                "col": 53,
-                "endLine": 14,
-                "endCol": 70
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "human_review",
-              "span": {
-                "line": 14,
-                "col": 73,
-                "endLine": 14,
-                "endCol": 87
-              }
-            }
-          ],
+    "output": {
+      "kind": "union",
+      "members": [
+        {
+          "kind": "literal",
+          "value": "auto_approve",
           "span": {
             "line": 14,
-            "col": 16,
+            "col": 9,
             "endLine": 14,
-            "endCol": 87
+            "endCol": 23
           }
         },
-        "sensitive": false
+        {
+          "kind": "literal",
+          "value": "request_changes",
+          "span": {
+            "line": 14,
+            "col": 26,
+            "endLine": 14,
+            "endCol": 43
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "security_review",
+          "span": {
+            "line": 14,
+            "col": 46,
+            "endLine": 14,
+            "endCol": 63
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "human_review",
+          "span": {
+            "line": 14,
+            "col": 66,
+            "endLine": 14,
+            "endCol": 80
+          }
+        }
+      ],
+      "span": {
+        "line": 14,
+        "col": 9,
+        "endLine": 14,
+        "endCol": 80
       }
-    ],
+    },
     "start": {
       "name": "hard_rules",
       "span": {
@@ -334,40 +316,20 @@
             "target": {
               "kind": "return",
               "expr": {
-                "kind": "record",
-                "fields": [
-                  {
-                    "name": "lane",
-                    "span": {
-                      "line": 19,
-                      "col": 17,
-                      "endLine": 19,
-                      "endCol": 21
-                    },
-                    "value": {
-                      "kind": "literal",
-                      "value": "security_review",
-                      "span": {
-                        "line": 19,
-                        "col": 23,
-                        "endLine": 19,
-                        "endCol": 40
-                      }
-                    }
-                  }
-                ],
+                "kind": "literal",
+                "value": "security_review",
                 "span": {
                   "line": 19,
                   "col": 15,
                   "endLine": 19,
-                  "endCol": 42
+                  "endCol": 32
                 }
               },
               "span": {
                 "line": 19,
                 "col": 8,
                 "endLine": 19,
-                "endCol": 42
+                "endCol": 32
               }
             }
           },
@@ -449,13 +411,22 @@
               }
             },
             "target": {
-              "kind": "goto",
-              "name": "human_review",
+              "kind": "return",
+              "expr": {
+                "kind": "literal",
+                "value": "human_review",
+                "span": {
+                  "line": 20,
+                  "col": 67,
+                  "endLine": 20,
+                  "endCol": 81
+                }
+              },
               "span": {
                 "line": 20,
                 "col": 60,
                 "endLine": 20,
-                "endCol": 72
+                "endCol": 81
               }
             }
           },
@@ -638,23 +609,41 @@
         ],
         "opts": [],
         "uncertain": {
-          "kind": "goto",
-          "name": "human_review",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "human_review",
+            "span": {
+              "line": 39,
+              "col": 26,
+              "endLine": 39,
+              "endCol": 40
+            }
+          },
           "span": {
             "line": 39,
             "col": 19,
             "endLine": 39,
-            "endCol": 31
+            "endCol": 40
           }
         },
         "error": {
-          "kind": "goto",
-          "name": "human_review",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "human_review",
+            "span": {
+              "line": 40,
+              "col": 22,
+              "endLine": 40,
+              "endCol": 36
+            }
+          },
           "span": {
             "line": 40,
             "col": 15,
             "endLine": 40,
-            "endCol": 27
+            "endCol": 36
           }
         },
         "routing": {
@@ -720,40 +709,20 @@
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 42,
-                        "col": 66,
-                        "endLine": 42,
-                        "endCol": 70
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "request_changes",
-                        "span": {
-                          "line": 42,
-                          "col": 72,
-                          "endLine": 42,
-                          "endCol": 89
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "request_changes",
                   "span": {
                     "line": 42,
                     "col": 64,
                     "endLine": 42,
-                    "endCol": 91
+                    "endCol": 81
                   }
                 },
                 "span": {
                   "line": 42,
                   "col": 57,
                   "endLine": 42,
-                  "endCol": 91
+                  "endCol": 81
                 }
               }
             },
@@ -857,40 +826,20 @@
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 43,
-                        "col": 84,
-                        "endLine": 43,
-                        "endCol": 88
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "auto_approve",
-                        "span": {
-                          "line": 43,
-                          "col": 90,
-                          "endLine": 43,
-                          "endCol": 104
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "auto_approve",
                   "span": {
                     "line": 43,
                     "col": 82,
                     "endLine": 43,
-                    "endCol": 106
+                    "endCol": 96
                   }
                 },
                 "span": {
                   "line": 43,
                   "col": 75,
                   "endLine": 43,
-                  "endCol": 106
+                  "endCol": 96
                 }
               }
             },
@@ -902,66 +851,26 @@
                 "endCol": 9
               },
               "target": {
-                "kind": "goto",
-                "name": "human_review",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "human_review",
+                  "span": {
+                    "line": 44,
+                    "col": 20,
+                    "endLine": 44,
+                    "endCol": 34
+                  }
+                },
                 "span": {
                   "line": 44,
                   "col": 13,
                   "endLine": 44,
-                  "endCol": 25
+                  "endCol": 34
                 }
               }
             }
           ]
-        }
-      },
-      {
-        "name": "human_review",
-        "span": {
-          "line": 48,
-          "col": 6,
-          "endLine": 48,
-          "endCol": 18
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "lane",
-                "span": {
-                  "line": 48,
-                  "col": 30,
-                  "endLine": 48,
-                  "endCol": 34
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "human_review",
-                  "span": {
-                    "line": 48,
-                    "col": 36,
-                    "endLine": 48,
-                    "endCol": 50
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 48,
-              "col": 28,
-              "endLine": 48,
-              "endCol": 52
-            }
-          },
-          "span": {
-            "line": 48,
-            "col": 21,
-            "endLine": 48,
-            "endCol": 52
-          }
         }
       }
     ]

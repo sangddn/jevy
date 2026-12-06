@@ -9,6 +9,7 @@ export type MockAnswer =
 
 export type MockScript = {
   judge?: Record<string, Record<string, MockAnswer> | ((req: JudgmentRequest) => JudgmentResponse | Promise<JudgmentResponse>) | AdapterError>;
+  /** Wire-shape JSON keyed by escalation node ID (non-record answers wrap as `{ value: ... }`). */
   escalate?: Record<string, unknown>;
   usage?: JudgmentUsage;
 };

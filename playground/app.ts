@@ -44,34 +44,29 @@ const MODELS = [
   { provider: "gemini", label: "Gemini", model: "gemini-decision-1", name: "gemini-decision-1" },
 ] as const;
 
-const BLANK_FLOW = `flow Untitled 0.1.0 {
-  input {
-    message: string
+const BLANK_FLOW = `flow Untitled 0.2.0 {
+  max_calls: 1
+}
+
+input {
+  message: string
+}
+
+output: "escalate" | "auto_reply" | "review"
+start -> classify
+
+judge classify {
+  state: [input.message]
+  needs_human: bool {
+    ask: "Does this message need a person to step in?"
+    min_confidence: 0.6
   }
 
-  output {
-    action: "escalate" | "auto_reply" | "review"
-  }
-
-  start classify
-
-  judge classify {
-    state {
-      message: input.message
-    }
-
-    bool needs_human {
-      ask: "Does this message need a person to step in?"
-      min_confidence: 0.6
-    }
-
-    route {
-      when needs_human -> return { action: "escalate" }
-      else -> return { action: "auto_reply" }
-    }
-
-    on uncertain -> return { action: "review" }
-    on error -> return { action: "review" }
+  on uncertain -> return "review"
+  on error -> return "review"
+  route {
+    when needs_human -> return "escalate"
+    else -> return "auto_reply"
   }
 }
 `;
@@ -119,7 +114,7 @@ function findFieldSpan(source: string, name: string): { line: number; endLine?: 
     if (!inInput && /^\s*input\s*\{/.test(l)) { inInput = true; depth = 1; continue; }
     if (inInput) {
       for (const ch of l) { if (ch === "{") depth++; else if (ch === "}") depth--; }
-      if (new RegExp(`^\\s*(?:sensitive\\s+)?${name}\\s*:`).test(l)) return { line: i + 1, endLine: i + 1 };
+      if (new RegExp(`^\\s*${name}\\s*:`).test(l)) return { line: i + 1, endLine: i + 1 };
       if (depth <= 0) break;
     }
   }

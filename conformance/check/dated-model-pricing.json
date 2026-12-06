@@ -13,8 +13,7 @@
       "estimateModels": [
         "gpt-6-luna-2026-05-01"
       ],
-      "nodeCount": 1,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

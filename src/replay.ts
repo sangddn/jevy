@@ -50,6 +50,9 @@ export async function diffFlows(options: {
     const before = get(options.baseline, id) as ExecutionTrace | undefined;
     const terminal = before?.steps.at(-1);
     if (!before || terminal?.kind !== "return") throw new Error(`Missing complete baseline trace for case "${id}"`);
+    if ((terminal as { redacted?: boolean }).redacted) {
+      throw new Error(`Baseline trace for case "${id}" has a redacted v0.1 output; re-record the baseline before diffing`);
+    }
     const entries = new Map<string, ModelStep[]>();
     for (const step of modelSteps(before.steps)) {
       if (!step.attempted) continue;
@@ -58,12 +61,7 @@ export async function diffFlows(options: {
       if (candidates) candidates.push(step);
       else entries.set(key, [step]);
     }
-    let beforeOutput = terminal.output;
-    if (terminal.redacted) {
-      const replay = replayCase(options.before, input, before);
-      if (!replay.known) throw new Error(`Cannot reconstruct redacted baseline output for case "${id}"`);
-      beforeOutput = replay.output;
-    }
+    const beforeOutput = terminal.output;
     const { output: afterOutput, trace: after } = await drive(options.after, input, options,
       ({ nodeHash, stateHash }, kind, nodeId) => {
         const candidates = entries.get(`${kind}:${nodeHash}:${stateHash}`);

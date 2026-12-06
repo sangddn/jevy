@@ -1,6 +1,6 @@
 {
   "description": "AST of examples/support-triage.jevy",
-  "source": "flow SupportTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput {\n  lane: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n      | \"retention_offer\" | \"answer_and_continue\"\n}\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> handoff\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return { lane: \"fraud_team\" }\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> handoff\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> handoff\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return { lane: \"instant_refund\" }\n    when wants_refund and input.refund_eligible -> return { lane: \"refunds_review\" }\n    when input.active_subscription and wants_cancel and open_to_offer -> return { lane: \"retention_offer\" }\n    else -> return { lane: \"answer_and_continue\" }\n  }\n}\n\nleaf handoff {\n  return { lane: \"hand_to_person\" }\n}\n",
+  "source": "flow SupportTriage 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n  | \"retention_offer\" | \"answer_and_continue\"\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> return \"hand_to_person\"\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return \"fraud_team\"\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> return \"hand_to_person\"\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> return \"hand_to_person\"\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return \"instant_refund\"\n    when wants_refund and input.refund_eligible -> return \"refunds_review\"\n    when input.active_subscription and wants_cancel and open_to_offer -> return \"retention_offer\"\n    else -> return \"answer_and_continue\"\n  }\n}\n",
   "expected": {
     "name": "SupportTriage",
     "span": {
@@ -9,7 +9,7 @@
       "endLine": 1,
       "endCol": 19
     },
-    "version": "0.1.0",
+    "version": "0.2.0",
     "header": [
       {
         "name": "max_calls",
@@ -40,8 +40,7 @@
             "endLine": 6,
             "endCol": 18
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "refund_eligible",
@@ -59,8 +58,7 @@
             "endLine": 7,
             "endCol": 27
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "charge_cents",
@@ -87,8 +85,7 @@
             "endLine": 8,
             "endCol": 24
           }
-        },
-        "sensitive": false
+        }
       },
       {
         "name": "active_subscription",
@@ -106,99 +103,86 @@
             "endLine": 9,
             "endCol": 31
           }
-        },
-        "sensitive": false
+        }
       }
     ],
-    "output": [
-      {
-        "name": "lane",
-        "span": {
-          "line": 13,
-          "col": 3,
-          "endLine": 13,
-          "endCol": 7
-        },
-        "type": {
-          "kind": "union",
-          "members": [
-            {
-              "kind": "literal",
-              "value": "fraud_team",
-              "span": {
-                "line": 13,
-                "col": 9,
-                "endLine": 13,
-                "endCol": 21
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "hand_to_person",
-              "span": {
-                "line": 13,
-                "col": 24,
-                "endLine": 13,
-                "endCol": 40
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "instant_refund",
-              "span": {
-                "line": 13,
-                "col": 43,
-                "endLine": 13,
-                "endCol": 59
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "refunds_review",
-              "span": {
-                "line": 13,
-                "col": 62,
-                "endLine": 13,
-                "endCol": 78
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "retention_offer",
-              "span": {
-                "line": 14,
-                "col": 9,
-                "endLine": 14,
-                "endCol": 26
-              }
-            },
-            {
-              "kind": "literal",
-              "value": "answer_and_continue",
-              "span": {
-                "line": 14,
-                "col": 29,
-                "endLine": 14,
-                "endCol": 50
-              }
-            }
-          ],
+    "output": {
+      "kind": "union",
+      "members": [
+        {
+          "kind": "literal",
+          "value": "fraud_team",
           "span": {
-            "line": 13,
+            "line": 12,
             "col": 9,
-            "endLine": 14,
-            "endCol": 50
+            "endLine": 12,
+            "endCol": 21
           }
         },
-        "sensitive": false
+        {
+          "kind": "literal",
+          "value": "hand_to_person",
+          "span": {
+            "line": 12,
+            "col": 24,
+            "endLine": 12,
+            "endCol": 40
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "instant_refund",
+          "span": {
+            "line": 12,
+            "col": 43,
+            "endLine": 12,
+            "endCol": 59
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "refunds_review",
+          "span": {
+            "line": 12,
+            "col": 62,
+            "endLine": 12,
+            "endCol": 78
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "retention_offer",
+          "span": {
+            "line": 13,
+            "col": 5,
+            "endLine": 13,
+            "endCol": 22
+          }
+        },
+        {
+          "kind": "literal",
+          "value": "answer_and_continue",
+          "span": {
+            "line": 13,
+            "col": 25,
+            "endLine": 13,
+            "endCol": 46
+          }
+        }
+      ],
+      "span": {
+        "line": 12,
+        "col": 9,
+        "endLine": 13,
+        "endCol": 46
       }
-    ],
+    },
     "start": {
       "name": "ticket",
       "span": {
-        "line": 17,
+        "line": 15,
         "col": 10,
-        "endLine": 17,
+        "endLine": 15,
         "endCol": 16
       }
     },
@@ -206,9 +190,9 @@
       {
         "name": "ticket",
         "span": {
-          "line": 20,
+          "line": 18,
           "col": 7,
-          "endLine": 20,
+          "endLine": 18,
           "endCol": 13
         },
         "kind": "judge",
@@ -216,9 +200,9 @@
           {
             "name": "message",
             "span": {
-              "line": 21,
+              "line": 19,
               "col": 17,
-              "endLine": 21,
+              "endLine": 19,
               "endCol": 24
             },
             "value": {
@@ -227,17 +211,17 @@
                 "kind": "name",
                 "name": "input",
                 "span": {
-                  "line": 21,
+                  "line": 19,
                   "col": 11,
-                  "endLine": 21,
+                  "endLine": 19,
                   "endCol": 16
                 }
               },
               "name": "message",
               "span": {
-                "line": 21,
+                "line": 19,
                 "col": 11,
-                "endLine": 21,
+                "endLine": 19,
                 "endCol": 24
               }
             }
@@ -246,6 +230,48 @@
         "questions": [
           {
             "name": "unauthorized",
+            "span": {
+              "line": 21,
+              "col": 3,
+              "endLine": 21,
+              "endCol": 15
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 21,
+                "col": 24,
+                "endLine": 21,
+                "endCol": 27
+              },
+              "value": "Does the customer say they did not authorize a charge?"
+            },
+            "opts": []
+          },
+          {
+            "name": "wants_person",
+            "span": {
+              "line": 22,
+              "col": 3,
+              "endLine": 22,
+              "endCol": 15
+            },
+            "kind": "bool",
+            "ask": {
+              "name": "ask",
+              "span": {
+                "line": 22,
+                "col": 24,
+                "endLine": 22,
+                "endCol": 27
+              },
+              "value": "Does the customer explicitly ask for a human?"
+            },
+            "opts": []
+          },
+          {
+            "name": "legal_threat",
             "span": {
               "line": 23,
               "col": 3,
@@ -261,12 +287,12 @@
                 "endLine": 23,
                 "endCol": 27
               },
-              "value": "Does the customer say they did not authorize a charge?"
+              "value": "Does the customer threaten formal legal action?"
             },
             "opts": []
           },
           {
-            "name": "wants_person",
+            "name": "wants_refund",
             "span": {
               "line": 24,
               "col": 3,
@@ -282,12 +308,12 @@
                 "endLine": 24,
                 "endCol": 27
               },
-              "value": "Does the customer explicitly ask for a human?"
+              "value": "Is the customer asking to get money back?"
             },
             "opts": []
           },
           {
-            "name": "legal_threat",
+            "name": "wants_cancel",
             "span": {
               "line": 25,
               "col": 3,
@@ -303,48 +329,6 @@
                 "endLine": 25,
                 "endCol": 27
               },
-              "value": "Does the customer threaten formal legal action?"
-            },
-            "opts": []
-          },
-          {
-            "name": "wants_refund",
-            "span": {
-              "line": 26,
-              "col": 3,
-              "endLine": 26,
-              "endCol": 15
-            },
-            "kind": "bool",
-            "ask": {
-              "name": "ask",
-              "span": {
-                "line": 26,
-                "col": 24,
-                "endLine": 26,
-                "endCol": 27
-              },
-              "value": "Is the customer asking to get money back?"
-            },
-            "opts": []
-          },
-          {
-            "name": "wants_cancel",
-            "span": {
-              "line": 27,
-              "col": 3,
-              "endLine": 27,
-              "endCol": 15
-            },
-            "kind": "bool",
-            "ask": {
-              "name": "ask",
-              "span": {
-                "line": 27,
-                "col": 24,
-                "endLine": 27,
-                "endCol": 27
-              },
               "value": "Does the customer ask to cancel their subscription?"
             },
             "opts": []
@@ -352,18 +336,18 @@
           {
             "name": "open_to_offer",
             "span": {
-              "line": 28,
+              "line": 26,
               "col": 3,
-              "endLine": 28,
+              "endLine": 26,
               "endCol": 16
             },
             "kind": "bool",
             "ask": {
               "name": "ask",
               "span": {
-                "line": 28,
+                "line": 26,
                 "col": 25,
-                "endLine": 28,
+                "endLine": 26,
                 "endCol": 28
               },
               "value": "Does the customer indicate they may stay for a better offer?"
@@ -375,22 +359,31 @@
           {
             "name": "min_confidence",
             "span": {
-              "line": 22,
+              "line": 20,
               "col": 3,
-              "endLine": 22,
+              "endLine": 20,
               "endCol": 17
             },
             "value": 0.6
           }
         ],
         "error": {
-          "kind": "goto",
-          "name": "handoff",
+          "kind": "return",
+          "expr": {
+            "kind": "literal",
+            "value": "hand_to_person",
+            "span": {
+              "line": 28,
+              "col": 22,
+              "endLine": 28,
+              "endCol": 38
+            }
+          },
           "span": {
-            "line": 30,
+            "line": 28,
             "col": 15,
-            "endLine": 30,
-            "endCol": 22
+            "endLine": 28,
+            "endCol": 38
           }
         },
         "routing": {
@@ -398,9 +391,9 @@
           "arms": [
             {
               "span": {
-                "line": 33,
+                "line": 31,
                 "col": 5,
-                "endLine": 33,
+                "endLine": 31,
                 "endCol": 9
               },
               "test": {
@@ -410,9 +403,9 @@
                   "kind": "name",
                   "name": "unauthorized",
                   "span": {
-                    "line": 33,
+                    "line": 31,
                     "col": 10,
-                    "endLine": 33,
+                    "endLine": 31,
                     "endCol": 22
                   }
                 },
@@ -422,72 +415,52 @@
                     "kind": "name",
                     "name": "unauthorized",
                     "span": {
-                      "line": 33,
+                      "line": 31,
                       "col": 27,
-                      "endLine": 33,
+                      "endLine": 31,
                       "endCol": 39
                     }
                   },
                   "name": "confident",
                   "span": {
-                    "line": 33,
+                    "line": 31,
                     "col": 27,
-                    "endLine": 33,
+                    "endLine": 31,
                     "endCol": 49
                   }
                 },
                 "span": {
-                  "line": 33,
+                  "line": 31,
                   "col": 10,
-                  "endLine": 33,
+                  "endLine": 31,
                   "endCol": 49
                 }
               },
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 33,
-                        "col": 62,
-                        "endLine": 33,
-                        "endCol": 66
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "fraud_team",
-                        "span": {
-                          "line": 33,
-                          "col": 68,
-                          "endLine": 33,
-                          "endCol": 80
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "fraud_team",
                   "span": {
-                    "line": 33,
+                    "line": 31,
                     "col": 60,
-                    "endLine": 33,
-                    "endCol": 82
+                    "endLine": 31,
+                    "endCol": 72
                   }
                 },
                 "span": {
-                  "line": 33,
+                  "line": 31,
                   "col": 53,
-                  "endLine": 33,
-                  "endCol": 82
+                  "endLine": 31,
+                  "endCol": 72
                 }
               }
             },
             {
               "span": {
-                "line": 34,
+                "line": 32,
                 "col": 5,
-                "endLine": 34,
+                "endLine": 32,
                 "endCol": 9
               },
               "test": {
@@ -500,9 +473,9 @@
                     "kind": "name",
                     "name": "wants_person",
                     "span": {
-                      "line": 34,
+                      "line": 32,
                       "col": 11,
-                      "endLine": 34,
+                      "endLine": 32,
                       "endCol": 23
                     }
                   },
@@ -512,24 +485,24 @@
                       "kind": "name",
                       "name": "wants_person",
                       "span": {
-                        "line": 34,
+                        "line": 32,
                         "col": 28,
-                        "endLine": 34,
+                        "endLine": 32,
                         "endCol": 40
                       }
                     },
                     "name": "confident",
                     "span": {
-                      "line": 34,
+                      "line": 32,
                       "col": 28,
-                      "endLine": 34,
+                      "endLine": 32,
                       "endCol": 50
                     }
                   },
                   "span": {
-                    "line": 34,
+                    "line": 32,
                     "col": 10,
-                    "endLine": 34,
+                    "endLine": 32,
                     "endCol": 51
                   }
                 },
@@ -540,9 +513,9 @@
                     "kind": "name",
                     "name": "legal_threat",
                     "span": {
-                      "line": 34,
+                      "line": 32,
                       "col": 56,
-                      "endLine": 34,
+                      "endLine": 32,
                       "endCol": 68
                     }
                   },
@@ -552,50 +525,59 @@
                       "kind": "name",
                       "name": "legal_threat",
                       "span": {
-                        "line": 34,
+                        "line": 32,
                         "col": 73,
-                        "endLine": 34,
+                        "endLine": 32,
                         "endCol": 85
                       }
                     },
                     "name": "confident",
                     "span": {
-                      "line": 34,
+                      "line": 32,
                       "col": 73,
-                      "endLine": 34,
+                      "endLine": 32,
                       "endCol": 95
                     }
                   },
                   "span": {
-                    "line": 34,
+                    "line": 32,
                     "col": 55,
-                    "endLine": 34,
+                    "endLine": 32,
                     "endCol": 96
                   }
                 },
                 "span": {
-                  "line": 34,
+                  "line": 32,
                   "col": 10,
-                  "endLine": 34,
+                  "endLine": 32,
                   "endCol": 96
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "handoff",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "hand_to_person",
+                  "span": {
+                    "line": 32,
+                    "col": 107,
+                    "endLine": 32,
+                    "endCol": 123
+                  }
+                },
                 "span": {
-                  "line": 34,
+                  "line": 32,
                   "col": 100,
-                  "endLine": 34,
-                  "endCol": 107
+                  "endLine": 32,
+                  "endCol": 123
                 }
               }
             },
             {
               "span": {
-                "line": 35,
+                "line": 33,
                 "col": 5,
-                "endLine": 35,
+                "endLine": 33,
                 "endCol": 9
               },
               "test": {
@@ -621,24 +603,24 @@
                               "kind": "name",
                               "name": "unauthorized",
                               "span": {
-                                "line": 35,
+                                "line": 33,
                                 "col": 14,
-                                "endLine": 35,
+                                "endLine": 33,
                                 "endCol": 26
                               }
                             },
                             "name": "confident",
                             "span": {
-                              "line": 35,
+                              "line": 33,
                               "col": 14,
-                              "endLine": 35,
+                              "endLine": 33,
                               "endCol": 36
                             }
                           },
                           "span": {
-                            "line": 35,
+                            "line": 33,
                             "col": 10,
-                            "endLine": 35,
+                            "endLine": 33,
                             "endCol": 36
                           }
                         },
@@ -650,31 +632,31 @@
                               "kind": "name",
                               "name": "wants_person",
                               "span": {
-                                "line": 35,
+                                "line": 33,
                                 "col": 44,
-                                "endLine": 35,
+                                "endLine": 33,
                                 "endCol": 56
                               }
                             },
                             "name": "confident",
                             "span": {
-                              "line": 35,
+                              "line": 33,
                               "col": 44,
-                              "endLine": 35,
+                              "endLine": 33,
                               "endCol": 66
                             }
                           },
                           "span": {
-                            "line": 35,
+                            "line": 33,
                             "col": 40,
-                            "endLine": 35,
+                            "endLine": 33,
                             "endCol": 66
                           }
                         },
                         "span": {
-                          "line": 35,
+                          "line": 33,
                           "col": 10,
-                          "endLine": 35,
+                          "endLine": 33,
                           "endCol": 66
                         }
                       },
@@ -686,31 +668,31 @@
                             "kind": "name",
                             "name": "legal_threat",
                             "span": {
-                              "line": 35,
+                              "line": 33,
                               "col": 74,
-                              "endLine": 35,
+                              "endLine": 33,
                               "endCol": 86
                             }
                           },
                           "name": "confident",
                           "span": {
-                            "line": 35,
+                            "line": 33,
                             "col": 74,
-                            "endLine": 35,
+                            "endLine": 33,
                             "endCol": 96
                           }
                         },
                         "span": {
-                          "line": 35,
+                          "line": 33,
                           "col": 70,
-                          "endLine": 35,
+                          "endLine": 33,
                           "endCol": 96
                         }
                       },
                       "span": {
-                        "line": 35,
+                        "line": 33,
                         "col": 10,
-                        "endLine": 35,
+                        "endLine": 33,
                         "endCol": 96
                       }
                     },
@@ -722,31 +704,31 @@
                           "kind": "name",
                           "name": "wants_refund",
                           "span": {
-                            "line": 36,
+                            "line": 34,
                             "col": 14,
-                            "endLine": 36,
+                            "endLine": 34,
                             "endCol": 26
                           }
                         },
                         "name": "confident",
                         "span": {
-                          "line": 36,
+                          "line": 34,
                           "col": 14,
-                          "endLine": 36,
+                          "endLine": 34,
                           "endCol": 36
                         }
                       },
                       "span": {
-                        "line": 36,
+                        "line": 34,
                         "col": 10,
-                        "endLine": 36,
+                        "endLine": 34,
                         "endCol": 36
                       }
                     },
                     "span": {
-                      "line": 35,
+                      "line": 33,
                       "col": 10,
-                      "endLine": 36,
+                      "endLine": 34,
                       "endCol": 36
                     }
                   },
@@ -758,31 +740,31 @@
                         "kind": "name",
                         "name": "wants_cancel",
                         "span": {
-                          "line": 36,
+                          "line": 34,
                           "col": 44,
-                          "endLine": 36,
+                          "endLine": 34,
                           "endCol": 56
                         }
                       },
                       "name": "confident",
                       "span": {
-                        "line": 36,
+                        "line": 34,
                         "col": 44,
-                        "endLine": 36,
+                        "endLine": 34,
                         "endCol": 66
                       }
                     },
                     "span": {
-                      "line": 36,
+                      "line": 34,
                       "col": 40,
-                      "endLine": 36,
+                      "endLine": 34,
                       "endCol": 66
                     }
                   },
                   "span": {
-                    "line": 35,
+                    "line": 33,
                     "col": 10,
-                    "endLine": 36,
+                    "endLine": 34,
                     "endCol": 66
                   }
                 },
@@ -794,50 +776,59 @@
                       "kind": "name",
                       "name": "open_to_offer",
                       "span": {
-                        "line": 36,
+                        "line": 34,
                         "col": 74,
-                        "endLine": 36,
+                        "endLine": 34,
                         "endCol": 87
                       }
                     },
                     "name": "confident",
                     "span": {
-                      "line": 36,
+                      "line": 34,
                       "col": 74,
-                      "endLine": 36,
+                      "endLine": 34,
                       "endCol": 97
                     }
                   },
                   "span": {
-                    "line": 36,
+                    "line": 34,
                     "col": 70,
-                    "endLine": 36,
+                    "endLine": 34,
                     "endCol": 97
                   }
                 },
                 "span": {
-                  "line": 35,
+                  "line": 33,
                   "col": 10,
-                  "endLine": 36,
+                  "endLine": 34,
                   "endCol": 97
                 }
               },
               "target": {
-                "kind": "goto",
-                "name": "handoff",
+                "kind": "return",
+                "expr": {
+                  "kind": "literal",
+                  "value": "hand_to_person",
+                  "span": {
+                    "line": 34,
+                    "col": 108,
+                    "endLine": 34,
+                    "endCol": 124
+                  }
+                },
                 "span": {
-                  "line": 36,
+                  "line": 34,
                   "col": 101,
-                  "endLine": 36,
-                  "endCol": 108
+                  "endLine": 34,
+                  "endCol": 124
                 }
               }
             },
             {
               "span": {
-                "line": 37,
+                "line": 35,
                 "col": 5,
-                "endLine": 37,
+                "endLine": 35,
                 "endCol": 9
               },
               "test": {
@@ -856,9 +847,9 @@
                         "kind": "name",
                         "name": "wants_refund",
                         "span": {
-                          "line": 37,
+                          "line": 35,
                           "col": 10,
-                          "endLine": 37,
+                          "endLine": 35,
                           "endCol": 22
                         }
                       },
@@ -868,24 +859,24 @@
                           "kind": "name",
                           "name": "input",
                           "span": {
-                            "line": 37,
+                            "line": 35,
                             "col": 27,
-                            "endLine": 37,
+                            "endLine": 35,
                             "endCol": 32
                           }
                         },
                         "name": "refund_eligible",
                         "span": {
-                          "line": 37,
+                          "line": 35,
                           "col": 27,
-                          "endLine": 37,
+                          "endLine": 35,
                           "endCol": 48
                         }
                       },
                       "span": {
-                        "line": 37,
+                        "line": 35,
                         "col": 10,
-                        "endLine": 37,
+                        "endLine": 35,
                         "endCol": 48
                       }
                     },
@@ -898,17 +889,17 @@
                           "kind": "name",
                           "name": "input",
                           "span": {
-                            "line": 37,
+                            "line": 35,
                             "col": 53,
-                            "endLine": 37,
+                            "endLine": 35,
                             "endCol": 58
                           }
                         },
                         "name": "charge_cents",
                         "span": {
-                          "line": 37,
+                          "line": 35,
                           "col": 53,
-                          "endLine": 37,
+                          "endLine": 35,
                           "endCol": 71
                         }
                       },
@@ -916,23 +907,23 @@
                         "kind": "literal",
                         "value": null,
                         "span": {
-                          "line": 37,
+                          "line": 35,
                           "col": 75,
-                          "endLine": 37,
+                          "endLine": 35,
                           "endCol": 79
                         }
                       },
                       "span": {
-                        "line": 37,
+                        "line": 35,
                         "col": 53,
-                        "endLine": 37,
+                        "endLine": 35,
                         "endCol": 79
                       }
                     },
                     "span": {
-                      "line": 37,
+                      "line": 35,
                       "col": 10,
-                      "endLine": 37,
+                      "endLine": 35,
                       "endCol": 79
                     }
                   },
@@ -945,17 +936,17 @@
                         "kind": "name",
                         "name": "input",
                         "span": {
-                          "line": 38,
+                          "line": 36,
                           "col": 11,
-                          "endLine": 38,
+                          "endLine": 36,
                           "endCol": 16
                         }
                       },
                       "name": "charge_cents",
                       "span": {
-                        "line": 38,
+                        "line": 36,
                         "col": 11,
-                        "endLine": 38,
+                        "endLine": 36,
                         "endCol": 29
                       }
                     },
@@ -963,23 +954,23 @@
                       "kind": "literal",
                       "value": 0,
                       "span": {
-                        "line": 38,
+                        "line": 36,
                         "col": 33,
-                        "endLine": 38,
+                        "endLine": 36,
                         "endCol": 34
                       }
                     },
                     "span": {
-                      "line": 38,
+                      "line": 36,
                       "col": 11,
-                      "endLine": 38,
+                      "endLine": 36,
                       "endCol": 34
                     }
                   },
                   "span": {
-                    "line": 37,
+                    "line": 35,
                     "col": 10,
-                    "endLine": 38,
+                    "endLine": 36,
                     "endCol": 34
                   }
                 },
@@ -992,17 +983,17 @@
                       "kind": "name",
                       "name": "input",
                       "span": {
-                        "line": 38,
+                        "line": 36,
                         "col": 39,
-                        "endLine": 38,
+                        "endLine": 36,
                         "endCol": 44
                       }
                     },
                     "name": "charge_cents",
                     "span": {
-                      "line": 38,
+                      "line": 36,
                       "col": 39,
-                      "endLine": 38,
+                      "endLine": 36,
                       "endCol": 57
                     }
                   },
@@ -1010,71 +1001,51 @@
                     "kind": "literal",
                     "value": 2500,
                     "span": {
-                      "line": 38,
+                      "line": 36,
                       "col": 61,
-                      "endLine": 38,
+                      "endLine": 36,
                       "endCol": 65
                     }
                   },
                   "span": {
-                    "line": 38,
+                    "line": 36,
                     "col": 39,
-                    "endLine": 38,
+                    "endLine": 36,
                     "endCol": 65
                   }
                 },
                 "span": {
-                  "line": 37,
+                  "line": 35,
                   "col": 10,
-                  "endLine": 38,
+                  "endLine": 36,
                   "endCol": 65
                 }
               },
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 38,
-                        "col": 78,
-                        "endLine": 38,
-                        "endCol": 82
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "instant_refund",
-                        "span": {
-                          "line": 38,
-                          "col": 84,
-                          "endLine": 38,
-                          "endCol": 100
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "instant_refund",
                   "span": {
-                    "line": 38,
+                    "line": 36,
                     "col": 76,
-                    "endLine": 38,
-                    "endCol": 102
+                    "endLine": 36,
+                    "endCol": 92
                   }
                 },
                 "span": {
-                  "line": 38,
+                  "line": 36,
                   "col": 69,
-                  "endLine": 38,
-                  "endCol": 102
+                  "endLine": 36,
+                  "endCol": 92
                 }
               }
             },
             {
               "span": {
-                "line": 39,
+                "line": 37,
                 "col": 5,
-                "endLine": 39,
+                "endLine": 37,
                 "endCol": 9
               },
               "test": {
@@ -1084,9 +1055,9 @@
                   "kind": "name",
                   "name": "wants_refund",
                   "span": {
-                    "line": 39,
+                    "line": 37,
                     "col": 10,
-                    "endLine": 39,
+                    "endLine": 37,
                     "endCol": 22
                   }
                 },
@@ -1096,72 +1067,52 @@
                     "kind": "name",
                     "name": "input",
                     "span": {
-                      "line": 39,
+                      "line": 37,
                       "col": 27,
-                      "endLine": 39,
+                      "endLine": 37,
                       "endCol": 32
                     }
                   },
                   "name": "refund_eligible",
                   "span": {
-                    "line": 39,
+                    "line": 37,
                     "col": 27,
-                    "endLine": 39,
+                    "endLine": 37,
                     "endCol": 48
                   }
                 },
                 "span": {
-                  "line": 39,
+                  "line": 37,
                   "col": 10,
-                  "endLine": 39,
+                  "endLine": 37,
                   "endCol": 48
                 }
               },
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 39,
-                        "col": 61,
-                        "endLine": 39,
-                        "endCol": 65
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "refunds_review",
-                        "span": {
-                          "line": 39,
-                          "col": 67,
-                          "endLine": 39,
-                          "endCol": 83
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "refunds_review",
                   "span": {
-                    "line": 39,
+                    "line": 37,
                     "col": 59,
-                    "endLine": 39,
-                    "endCol": 85
+                    "endLine": 37,
+                    "endCol": 75
                   }
                 },
                 "span": {
-                  "line": 39,
+                  "line": 37,
                   "col": 52,
-                  "endLine": 39,
-                  "endCol": 85
+                  "endLine": 37,
+                  "endCol": 75
                 }
               }
             },
             {
               "span": {
-                "line": 40,
+                "line": 38,
                 "col": 5,
-                "endLine": 40,
+                "endLine": 38,
                 "endCol": 9
               },
               "test": {
@@ -1176,17 +1127,17 @@
                       "kind": "name",
                       "name": "input",
                       "span": {
-                        "line": 40,
+                        "line": 38,
                         "col": 10,
-                        "endLine": 40,
+                        "endLine": 38,
                         "endCol": 15
                       }
                     },
                     "name": "active_subscription",
                     "span": {
-                      "line": 40,
+                      "line": 38,
                       "col": 10,
-                      "endLine": 40,
+                      "endLine": 38,
                       "endCol": 35
                     }
                   },
@@ -1194,16 +1145,16 @@
                     "kind": "name",
                     "name": "wants_cancel",
                     "span": {
-                      "line": 40,
+                      "line": 38,
                       "col": 40,
-                      "endLine": 40,
+                      "endLine": 38,
                       "endCol": 52
                     }
                   },
                   "span": {
-                    "line": 40,
+                    "line": 38,
                     "col": 10,
-                    "endLine": 40,
+                    "endLine": 38,
                     "endCol": 52
                   }
                 },
@@ -1211,156 +1162,67 @@
                   "kind": "name",
                   "name": "open_to_offer",
                   "span": {
-                    "line": 40,
+                    "line": 38,
                     "col": 57,
-                    "endLine": 40,
+                    "endLine": 38,
                     "endCol": 70
                   }
                 },
                 "span": {
-                  "line": 40,
+                  "line": 38,
                   "col": 10,
-                  "endLine": 40,
+                  "endLine": 38,
                   "endCol": 70
                 }
               },
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 40,
-                        "col": 83,
-                        "endLine": 40,
-                        "endCol": 87
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "retention_offer",
-                        "span": {
-                          "line": 40,
-                          "col": 89,
-                          "endLine": 40,
-                          "endCol": 106
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "retention_offer",
                   "span": {
-                    "line": 40,
+                    "line": 38,
                     "col": 81,
-                    "endLine": 40,
-                    "endCol": 108
+                    "endLine": 38,
+                    "endCol": 98
                   }
                 },
                 "span": {
-                  "line": 40,
+                  "line": 38,
                   "col": 74,
-                  "endLine": 40,
-                  "endCol": 108
+                  "endLine": 38,
+                  "endCol": 98
                 }
               }
             },
             {
               "span": {
-                "line": 41,
+                "line": 39,
                 "col": 5,
-                "endLine": 41,
+                "endLine": 39,
                 "endCol": 9
               },
               "target": {
                 "kind": "return",
                 "expr": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "lane",
-                      "span": {
-                        "line": 41,
-                        "col": 22,
-                        "endLine": 41,
-                        "endCol": 26
-                      },
-                      "value": {
-                        "kind": "literal",
-                        "value": "answer_and_continue",
-                        "span": {
-                          "line": 41,
-                          "col": 28,
-                          "endLine": 41,
-                          "endCol": 49
-                        }
-                      }
-                    }
-                  ],
+                  "kind": "literal",
+                  "value": "answer_and_continue",
                   "span": {
-                    "line": 41,
+                    "line": 39,
                     "col": 20,
-                    "endLine": 41,
-                    "endCol": 51
+                    "endLine": 39,
+                    "endCol": 41
                   }
                 },
                 "span": {
-                  "line": 41,
+                  "line": 39,
                   "col": 13,
-                  "endLine": 41,
-                  "endCol": 51
+                  "endLine": 39,
+                  "endCol": 41
                 }
               }
             }
           ]
-        }
-      },
-      {
-        "name": "handoff",
-        "span": {
-          "line": 45,
-          "col": 6,
-          "endLine": 45,
-          "endCol": 13
-        },
-        "kind": "leaf",
-        "target": {
-          "kind": "return",
-          "expr": {
-            "kind": "record",
-            "fields": [
-              {
-                "name": "lane",
-                "span": {
-                  "line": 46,
-                  "col": 12,
-                  "endLine": 46,
-                  "endCol": 16
-                },
-                "value": {
-                  "kind": "literal",
-                  "value": "hand_to_person",
-                  "span": {
-                    "line": 46,
-                    "col": 18,
-                    "endLine": 46,
-                    "endCol": 34
-                  }
-                }
-              }
-            ],
-            "span": {
-              "line": 46,
-              "col": 10,
-              "endLine": 46,
-              "endCol": 36
-            }
-          },
-          "span": {
-            "line": 46,
-            "col": 3,
-            "endLine": 46,
-            "endCol": 36
-          }
         }
       }
     ]

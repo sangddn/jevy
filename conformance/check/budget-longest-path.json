@@ -14,8 +14,7 @@
         "typesafe/jev-1.14",
         "openai/gpt-6-luna"
       ],
-      "nodeCount": 3,
-      "sensitiveFields": []
+      "nodeCount": 3
     }
   }
 }

@@ -109,7 +109,8 @@ pub fn start_session_json(source: &str, input_json: &str, options_json: Option<&
 }
 
 /// Supplies the response to the pending request: `{ answers, provider?, model?, id?, usage? }`
-/// for judgments, `{ content | value, ... }` for escalations, or `{ error, attempted? }`.
+/// for judgments, `{ content | value, ... }` for escalations (matching the request wire schema;
+/// non-record answers wrap as `{ "value": { "value": ... } }` when passed decoded), or `{ error, attempted? }`.
 pub fn step_session_json(session_json: &str, response_json: &str) -> String {
     let mut session = match parse_json("session", session_json) {
         Ok(Value::Object(map)) => map,

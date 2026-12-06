@@ -1,6 +1,6 @@
 {
   "description": "examples/inbox-triage.jevy checks clean within one judgment",
-  "source": "flow InboxTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput { lane: \"interrupt\" | \"digest\" | \"archive\" | \"review\" }\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return { lane: \"interrupt\" }\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return { lane: \"archive\" }\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> review\n  on error -> review\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return { lane: \"interrupt\" }\n    when action_needed or reply_expected or urgency >= 1 -> return { lane: \"digest\" }\n    else -> return { lane: \"archive\" }\n  }\n}\n\nleaf review { return { lane: \"review\" } }\n",
+  "source": "flow InboxTriage 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  sender: string\n  vip_sender: boolean\n  automated: boolean\n  recipient_is_direct: boolean\n  subject: string\n  excerpt: string\n}\n\noutput: \"interrupt\" | \"digest\" | \"archive\" | \"review\"\nstart -> inbox_rules\n\nguard inbox_rules {\n  when input.vip_sender and input.recipient_is_direct and not input.automated\n    -> return \"interrupt\"\n  when input.automated and starts_with(lower(input.sender), \"no-reply@\")\n    and not input.recipient_is_direct -> return \"archive\"\n  else -> classify_message\n}\n\njudge classify_message {\n  state: [input.subject, input.excerpt]\n  urgency: score {\n    ask: \"How soon would delay cause a concrete problem?\"\n    levels [\"No concrete time pressure\", \"Needs attention today\", \"Needs attention immediately\"]\n    min_margin: 0.2\n  }\n  action_needed: bool { ask: \"Is the recipient asked to take a concrete action?\" min_confidence: 0.5 }\n  reply_expected: bool { ask: \"Does the sender expect a direct reply?\" min_confidence: 0.5 }\n\n  on uncertain -> return \"review\"\n  on error -> return \"review\"\n  route {\n    when urgency.expected >= 1.6 and (action_needed or reply_expected) -> return \"interrupt\"\n    when action_needed or reply_expected or urgency >= 1 -> return \"digest\"\n    else -> return \"archive\"\n  }\n}\n",
   "expected": {
     "ok": true,
     "diagnostics": [],
@@ -9,12 +9,11 @@
       "maxEscalateCalls": 0,
       "maxTotalCalls": 1,
       "worstCaseCostUsd": 0.000091266,
-      "worstCaseLatencyMs": 274,
+      "worstCaseLatencyMs": 273,
       "estimateModels": [
         "typesafe/jev-1.14"
       ],
-      "nodeCount": 3,
-      "sensitiveFields": []
+      "nodeCount": 2
     }
   }
 }

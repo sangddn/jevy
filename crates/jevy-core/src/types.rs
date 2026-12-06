@@ -346,6 +346,25 @@ pub fn emit_schema(ty: &Ty) -> Option<Value> {
     })
 }
 
+/// Strict structured-output APIs require an object at the schema root, so a non-record
+/// escalation answer travels inside a one-field `{ value }` envelope. Records travel as-is.
+pub fn escalation_wire(answer: &Ty) -> Ty {
+    match &**answer {
+        Type::Record(_) => answer.clone(),
+        _ => Arc::new(Type::Record(vec![ResolvedField { name: "value".into(), ty: answer.clone(), default: None }])),
+    }
+}
+
+/// Validates decoded escalation JSON against the wire shape and unwraps the envelope.
+pub fn decode_escalation(answer: &Ty, decoded: &Value) -> Result<Value, Vec<Issue>> {
+    let value = validate(&escalation_wire(answer), decoded, Mode::Strict, "$")?;
+    match (&**answer, value) {
+        (Type::Record(_), value) => Ok(value),
+        (_, Value::Object(mut envelope)) => Ok(envelope.remove("value").unwrap_or(Value::Null)),
+        (_, value) => Ok(value),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Issue {
     pub path: String,

@@ -24,8 +24,7 @@
         "typesafe/jev-1.14",
         "example/chat"
       ],
-      "nodeCount": 5,
-      "sensitiveFields": []
+      "nodeCount": 5
     }
   }
 }

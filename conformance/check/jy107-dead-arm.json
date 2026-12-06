@@ -23,8 +23,7 @@
       "worstCaseCostUsd": 0,
       "worstCaseLatencyMs": 1,
       "estimateModels": [],
-      "nodeCount": 1,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

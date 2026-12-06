@@ -40,10 +40,10 @@
 use crate::ast::{Arm, Entry, Expr, Scalar, Target, TargetKind};
 use crate::check::{CompiledFlow, CompiledNode, CompiledQuestion};
 use crate::diagnostics::Diagnostic;
-use crate::expr::{accesses_input, describe_expr, evaluate, input_reads, EvalScope};
+use crate::expr::{describe_expr, evaluate, EvalScope};
 use crate::json::{get, num, object, opt_string, stringify, token_estimate};
 use crate::normalize::{normalize, passes_thresholds, QuestionObservation, QuestionSpec};
-use crate::types::{validate, Issue, Mode};
+use crate::types::{decode_escalation, validate, Issue, Mode};
 use serde_json::{Map, Value};
 use std::fmt;
 use std::sync::Arc;
@@ -60,7 +60,7 @@ pub struct SessionOptions {
     /// Name of the escalation provider (defaults to `provider`).
     pub escalation_provider: Option<String>,
     pub session_id: Option<String>,
-    /// Record non-sensitive projected state values in the trace.
+    /// Record projected state values in the trace.
     pub include_state: bool,
 }
 
@@ -84,7 +84,7 @@ impl SessionOptions {
 pub struct JudgmentRequest {
     pub node_id: String,
     pub model: Option<String>,
-    /// Projected, non-sensitive state. The only input data that leaves the process.
+    /// Projected state from the node's allowlist. The only input data that leaves the process.
     pub state: Value,
     pub questions: Vec<(String, QuestionSpec)>,
     pub data_collection: String,
@@ -187,9 +187,10 @@ impl JudgmentResponse {
 /// An escalation model's reply, or the transport error the host hit.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EscalationResponse {
-    /// The model's raw text, which must be JSON matching the request schema.
+    /// The model's raw text, which must be JSON matching the request schema. A non-record
+    /// answer arrives in its `{ "value": ... }` envelope and is unwrapped here.
     Content { content: String, meta: ResponseMeta },
-    /// An already-decoded answer.
+    /// The already-decoded content, shaped like the request schema (envelope included).
     Value { value: Value, meta: ResponseMeta },
     Error { code: String, attempted: Option<bool> },
 }
@@ -535,7 +536,7 @@ impl Session {
         };
         let answer = answer.clone();
         let provider = self.escalation_provider();
-        let decode = |value: Value| validate(&answer, &value, Mode::Strict, "$").map_err(|_| "schema_violation".to_owned());
+        let decode = |value: Value| decode_escalation(&answer, &value).map_err(|_| "schema_violation".to_owned());
         let result = match response {
             EscalationResponse::Content { content, meta } => CallResult::Escalate {
                 metrics: Metrics::from_meta(meta, provider),
@@ -736,25 +737,13 @@ impl Session {
                     }))
                 }
             };
-            let redacted = self.reads_sensitive(expr);
-            let mut fields = vec![
+            self.trace.steps.push(object([
                 ("kind", Value::from("return")),
                 ("nodeId", Value::from(node_id.clone())),
-                ("output", if redacted { Value::Null } else { output.clone() }),
-            ];
-            if redacted {
-                fields.push(("redacted", Value::from(true)));
-            }
-            self.trace.steps.push(object(fields));
+                ("output", output.clone()),
+            ]));
             return self.finish(Step::Done { output, trace: self.trace.clone() });
         }
-    }
-
-    fn reads_sensitive(&self, expr: &Expr) -> bool {
-        let keys = &self.flow.static_analysis.sensitive_fields;
-        let mut sensitive = false;
-        input_reads(expr, &mut |path, _| sensitive |= keys.iter().any(|key| accesses_input(path, key)));
-        sensitive
     }
 
     fn observe(
@@ -918,5 +907,87 @@ impl Session {
             }
             _ => Err(EvalError::Protocol { message: "Response kind does not match the pending request".into() }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{compile, CompilePolicy};
+    use serde_json::json;
+
+    const SCALAR: &str = r#"flow Pick 0.2.0 {}
+input { text: string }
+output: "red" | "blue"
+start -> read
+judge read {
+  state: [input.text]
+  warm: bool { ask: "Is this warm?" min_confidence: 0.8 }
+  on uncertain -> retry
+  on error -> return "blue"
+  route { when warm -> return "red" else -> return "blue" }
+}
+escalate retry { state: [input.text] ask: "Pick a color." returns: output on error -> return "blue" }"#;
+
+    fn session(source: &str) -> (Session, Step) {
+        let flow = compile(source, &CompilePolicy::default()).expect("compiles");
+        let mut session = Session::new(flow, &json!({ "text": "sunset" }), SessionOptions::default());
+        let step = session.step();
+        (session, step)
+    }
+
+    fn judged(p: f64) -> (Session, Step) {
+        let (mut session, _) = session(SCALAR);
+        let step = session.supply_judgment(JudgmentResponse::from_json(&json!({ "answers": { "warm": { "type": "bool", "p": p } } })));
+        (session, step)
+    }
+
+    fn escalated(response: Value) -> Value {
+        let (mut session, step) = judged(0.6);
+        let Step::NeedEscalation(request) = step else { panic!("expected an escalation") };
+        assert_eq!(
+            request.schema,
+            json!({ "type": "object", "properties": { "value": { "type": "string", "enum": ["red", "blue"] } },
+              "required": ["value"], "additionalProperties": false })
+        );
+        match session.supply_escalation(EscalationResponse::from_json(&response)) {
+            Step::Done { output, trace } => {
+                let escalate = trace.steps.iter().find(|s| get(s, "kind") == Some(&json!("escalate"))).unwrap();
+                json!([output, get(escalate, "errorCode"), get(escalate, "value")])
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scalar_outputs_return_directly() {
+        let Step::Done { output, trace } = judged(0.95).1 else { panic!("expected done") };
+        assert_eq!(output, json!("red"));
+        assert_eq!(trace.steps.last(), Some(&json!({ "kind": "return", "nodeId": "read", "output": "red" })));
+    }
+
+    #[test]
+    fn scalar_escalations_unwrap_their_envelope() {
+        assert_eq!(escalated(json!({ "content": r#"{"value":"red"}"# })), json!(["red", null, "red"]));
+        assert_eq!(escalated(json!({ "value": { "value": "red" } })), json!(["red", null, "red"]));
+        assert_eq!(escalated(json!({ "content": r#""red""# })), json!(["blue", "schema_violation", null]));
+        assert_eq!(escalated(json!({ "content": r#"{"value":"green"}"# })), json!(["blue", "schema_violation", null]));
+    }
+
+    #[test]
+    fn record_escalations_are_not_wrapped() {
+        let source = SCALAR
+            .replace(r#"output: "red" | "blue""#, r#"output { color: "red" | "blue" }"#)
+            .replace(r#"return "red""#, r#"return { color: "red" }"#)
+            .replace(r#"return "blue""#, r#"return { color: "blue" }"#);
+        let (mut session, _) = session(&source);
+        let step = session.supply_judgment(JudgmentResponse::from_json(&json!({ "answers": { "warm": { "type": "bool", "p": 0.6 } } })));
+        let Step::NeedEscalation(request) = step else { panic!("expected an escalation") };
+        assert_eq!(get(&request.schema, "required"), Some(&json!(["color"])));
+        let Step::Done { output, .. } = session.supply_escalation(EscalationResponse::from_json(&json!({ "content": r#"{"color":"red"}"# })))
+        else {
+            panic!("expected done")
+        };
+        assert_eq!(output, json!({ "color": "red" }));
     }
 }

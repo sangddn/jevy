@@ -139,3 +139,56 @@ test("reordering choice options invalidates replay because equal probabilities u
     baseline: { one: trace }, adapter, key: outputKey });
   expect(result).toMatchObject({ liveCalls: 1, transitions: { "left→right": 1 } });
 });
+
+test("migrating an escalation between a { value } record and a scalar invalidates replay in both directions", async () => {
+  const recordSource = [
+    'flow RecordEsc 0.2.0 { model: "typesafe/jev-1.14" escalate_model: "openai/gpt-6-luna" }',
+    "input { x: string }",
+    "output { value: string }",
+    "start -> refine",
+    'escalate refine { state: [input.x] ask: "Decide." returns: output on error -> return { value: "err" } }',
+  ].join("\n");
+  const scalarSource = [
+    'flow ScalarEsc 0.2.0 { model: "typesafe/jev-1.14" escalate_model: "openai/gpt-6-luna" }',
+    "input { x: string }",
+    "output: string",
+    "start -> refine",
+    'escalate refine { state: [input.x] ask: "Decide." returns: output on error -> return "err" }',
+  ].join("\n");
+  const recordFlow = checked(recordSource);
+  const scalarFlow = checked(scalarSource);
+  const input = { x: "a" };
+
+  const recordRun = await runFlow(recordFlow, input, { adapter: mockAdapter({ escalate: { refine: { value: "ok" } } }) });
+  const toScalarAdapter = mockAdapter({ escalate: { refine: { value: "ok" } } });
+  const toScalar = await diffFlows({
+    before: recordFlow, after: scalarFlow, cases: [{ id: "one", input }],
+    baseline: { one: recordRun.trace }, adapter: toScalarAdapter,
+  });
+  expect(toScalar.liveCalls).toBe(1);
+  expect(toScalar.changed).toEqual([{ id: "one", before: { value: "ok" }, after: "ok", divergedAt: "refine" }]);
+
+  const scalarRun = await runFlow(scalarFlow, input, { adapter: mockAdapter({ escalate: { refine: { value: "ok" } } }) });
+  const toRecordAdapter = mockAdapter({ escalate: { refine: { value: "ok" } } });
+  const toRecord = await diffFlows({
+    before: scalarFlow, after: recordFlow, cases: [{ id: "one", input }],
+    baseline: { one: scalarRun.trace }, adapter: toRecordAdapter,
+  });
+  expect(toRecord.liveCalls).toBe(1);
+  expect(toRecord.changed).toEqual([{ id: "one", before: "ok", after: { value: "ok" }, divergedAt: "refine" }]);
+});
+
+test("diffFlows rejects legacy v0.1 baselines with redacted return outputs", async () => {
+  const input = { x: "a" };
+  const { trace } = await runFlow(before, input, { adapter: defaultAdapter() });
+  const legacyTrace = structuredClone(trace);
+  const terminal = legacyTrace.steps.at(-1)!;
+  if (terminal.kind === "return") {
+    terminal.output = null;
+    (terminal as { redacted?: boolean }).redacted = true;
+  }
+  await expect(diffFlows({
+    before, after: before, cases: [{ id: "one", input }],
+    baseline: { one: legacyTrace }, adapter: mockAdapter({}),
+  })).rejects.toThrow(/redacted v0\.1 output/i);
+});

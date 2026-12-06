@@ -13,8 +13,7 @@
       "estimateModels": [
         "typesafe/jev-1.14"
       ],
-      "nodeCount": 1,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

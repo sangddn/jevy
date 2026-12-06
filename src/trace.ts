@@ -24,11 +24,11 @@ const metric = (n: number) => Number(n.toFixed(4)).toString();
 const dollars = (n: number) => "$" + (n === 0 ? "0" : Number(n.toPrecision(6)));
 const latency = (n: number) => `${metric(n)} ms`;
 
-/** Format an execution receipt. Raw responses and sensitive input values are never included. */
+/** Format an execution receipt. Raw responses and unprojected input values are never included. */
 export function formatTrace(trace: ExecutionTrace): string {
   const end = trace.steps.at(-1);
   const lines = [`${trace.flowName} @ ${trace.flowVersion}`,
-    end?.kind === "return" ? `Exit  ${end.redacted ? "[redacted]" : value(end.output)}` : "Exit  [unavailable]"];
+    end?.kind === "return" ? `Exit  ${value(end.output)}` : "Exit  [unavailable]"];
   for (const step of trace.steps) {
     if (step.kind === "return") continue;
     lines.push("", `${step.kind} ${step.nodeId}`);

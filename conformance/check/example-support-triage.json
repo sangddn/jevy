@@ -1,6 +1,6 @@
 {
   "description": "examples/support-triage.jevy checks clean within one judgment",
-  "source": "flow SupportTriage 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput {\n  lane: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n      | \"retention_offer\" | \"answer_and_continue\"\n}\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> handoff\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return { lane: \"fraud_team\" }\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> handoff\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> handoff\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return { lane: \"instant_refund\" }\n    when wants_refund and input.refund_eligible -> return { lane: \"refunds_review\" }\n    when input.active_subscription and wants_cancel and open_to_offer -> return { lane: \"retention_offer\" }\n    else -> return { lane: \"answer_and_continue\" }\n  }\n}\n\nleaf handoff {\n  return { lane: \"hand_to_person\" }\n}\n",
+  "source": "flow SupportTriage 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  message: string\n  refund_eligible: boolean\n  charge_cents: number?\n  active_subscription: boolean\n}\n\noutput: \"fraud_team\" | \"hand_to_person\" | \"instant_refund\" | \"refunds_review\"\n  | \"retention_offer\" | \"answer_and_continue\"\n\nstart -> ticket\n\n// Ask about the message. Keep eligibility, amount, and account rules local.\njudge ticket {\n  state: [input.message]\n  min_confidence: 0.6\n  unauthorized: bool { ask: \"Does the customer say they did not authorize a charge?\" }\n  wants_person: bool { ask: \"Does the customer explicitly ask for a human?\" }\n  legal_threat: bool { ask: \"Does the customer threaten formal legal action?\" }\n  wants_refund: bool { ask: \"Is the customer asking to get money back?\" }\n  wants_cancel: bool { ask: \"Does the customer ask to cancel their subscription?\" }\n  open_to_offer: bool { ask: \"Does the customer indicate they may stay for a better offer?\" }\n\n  on error -> return \"hand_to_person\"\n  route {\n    // A clear fraud report takes priority over lower-risk ambiguities.\n    when unauthorized and unauthorized.confident -> return \"fraud_team\"\n    when (wants_person and wants_person.confident) or (legal_threat and legal_threat.confident) -> return \"hand_to_person\"\n    when not unauthorized.confident or not wants_person.confident or not legal_threat.confident\n      or not wants_refund.confident or not wants_cancel.confident or not open_to_offer.confident -> return \"hand_to_person\"\n    when wants_refund and input.refund_eligible and input.charge_cents != null\n      and input.charge_cents >= 0 and input.charge_cents <= 2500 -> return \"instant_refund\"\n    when wants_refund and input.refund_eligible -> return \"refunds_review\"\n    when input.active_subscription and wants_cancel and open_to_offer -> return \"retention_offer\"\n    else -> return \"answer_and_continue\"\n  }\n}\n",
   "expected": {
     "ok": true,
     "diagnostics": [],
@@ -9,12 +9,11 @@
       "maxEscalateCalls": 0,
       "maxTotalCalls": 1,
       "worstCaseCostUsd": 0.000094332,
-      "worstCaseLatencyMs": 273,
+      "worstCaseLatencyMs": 272,
       "estimateModels": [
         "typesafe/jev-1.14"
       ],
-      "nodeCount": 2,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

@@ -14,7 +14,7 @@ export type TypeExpr = Located & (
   | { kind: "record"; fields: Field[] }
 );
 
-export type Field = Named & { type: TypeExpr; sensitive: boolean; default?: Scalar };
+export type Field = Named & { type: TypeExpr; default?: Scalar };
 export type Expr = Located & (
   | { kind: "literal"; value: Scalar }
   | { kind: "name"; name: string }
@@ -51,7 +51,8 @@ export type Program = Named & {
   header: Entry<string | number>[];
   types: Entry<TypeExpr>[];
   input: Field[];
-  output: Field[];
+  /** A record block (`output { ... }`) parses as a record type expression. */
+  output: TypeExpr;
   start: Named;
   nodes: RawNode[];
 };

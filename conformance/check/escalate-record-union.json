@@ -8,13 +8,12 @@
       "maxJudgeCalls": 0,
       "maxEscalateCalls": 1,
       "maxTotalCalls": 1,
-      "worstCaseCostUsd": 0.0003422,
+      "worstCaseCostUsd": 0.0003453,
       "worstCaseLatencyMs": 3000,
       "estimateModels": [
         "openai/gpt-6-luna"
       ],
-      "nodeCount": 1,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

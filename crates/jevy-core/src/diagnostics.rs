@@ -109,7 +109,7 @@ impl Diagnostic {
 /// Warning codes never block compilation.
 pub fn severity_of(code: &str) -> Severity {
     match code {
-        "JY107" | "JY303" | "JY404" | "JY501" | "JY502" => Severity::Warning,
+        "JY107" | "JY404" | "JY501" | "JY502" => Severity::Warning,
         _ => Severity::Error,
     }
 }

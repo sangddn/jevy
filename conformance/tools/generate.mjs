@@ -137,12 +137,7 @@ check("jy204-wrong-field", "Return record field mismatch", tiny.replace('value: 
 check("output-default", "Output defaults cover omitted fields", tiny.replace("value: string", 'value: string note: string = "host"'));
 check("jy204-explicit-default-mismatch", "Explicit field must still conform", tiny.replace("value: string", 'value: string note: string = "host"').replace('value: "ok"', 'value: "ok" note: false'));
 check("jy205-bad-default", "Question default outside its options", simple.replace('right: "Right" } }', 'right: "Right" } default: miss }'));
-check("jy301-sensitive-state", "@sensitive input cannot enter state", simple.replace("x: string", "x: string @sensitive").replace("[input.x]", "{ sent: lower(input.x) }"));
-const nested = simple.replace("input { x: string }", "type Data = { public: string secret: string @sensitive }\ninput { x: Data }");
-check("jy301-nested-parent", "A nested sensitive field taints its parent", nested);
-check("jy303-public-sibling", "A public sibling may be projected (warning)", nested.replace("[input.x]", "{ headline: input.x.public }"));
 check("jy302-retention-policy", "Host policy requires data_collection: deny", tiny.replace("1.14\" }", '1.14"\n  data_collection: allow\n}'), { requireZeroRetention: true });
-check("jy303-unread-sensitive", "Unread sensitive input (warning)", tiny.replace("x: string", "x: string @sensitive"));
 check("jy404-unpriced-model", "Custom model without pricing (warning)", simple.replace("typesafe/jev-1.14", "local/custom"));
 check("jy403-unpriced-with-cap", "Cost cap requires pricing", simple.replace("typesafe/jev-1.14", "local/custom"), { maxCostUsd: 1 });
 check("custom-pricing", "Policy pricing prices a custom model", simple.replace("typesafe/jev-1.14", "local/custom"), { maxCostUsd: 1, pricing: { "local/custom": { kind: "decisions", inputPerM: 0, outputPerM: 0, p95Ms: 25 } } });
@@ -252,6 +247,44 @@ guard local {
       -> return { value: "urgent" }
   else -> return { value: "other" }
 }`);
+check("jy001-sensitive-annotation", "@sensitive is not syntax; state allowlists decide what a model reads", simple.replace("x: string", "x: string @sensitive"));
+check("jy002-output-needs-type", "output takes a colon and a type, or a record block", tiny.replace("output { value: string }", "output string"));
+const scalarSource = `${header}
+type Lane = "fast" | "slow" | "human"
+input { x: string amount: number }
+output: Lane
+start -> rules
+guard rules {
+  when input.amount > 100 -> return "human"
+  when input.amount < 0 -> refuse
+  else -> choose
+}
+judge choose {
+  state: [input.x]
+  result: choice { ask: "Pick a lane." options { left: "Left" right: "Right" } }
+  on error -> return "human"
+  match result {
+    left -> return "fast"
+    right -> return "slow"
+  }
+}
+leaf refuse { return "human" }
+`;
+check("scalar-output", "A scalar output accepts direct returns from guards, judgments, and leaves", scalarSource);
+check("scalar-output-inline-union", "output takes an inline literal union", scalarSource.replace("output: Lane", 'output: "fast" | "slow" | "human"'));
+check("scalar-output-primitive", "output: number returns an expression", tiny.replace("x: string", "x: number").replace("output { value: string }", "output: number").replace('return { value: "ok" }', "return input.x"));
+check("scalar-output-optional", "output: string? admits null", tiny.replace("output { value: string }", "output: string?").replace('return { value: "ok" }', "return null"));
+check("record-output-colon", "output: { ... } is the same record as output { ... }", tiny.replace("output { value: string }", "output: { value: string }"));
+check("jy204-scalar-literal", "A scalar return outside the output union", scalarSource.replace('return "slow"', 'return "wire"'));
+check("jy204-record-for-scalar", "A record cannot satisfy a scalar output", scalarSource.replace('return "slow"', 'return { lane: "slow" }'));
+check("jy204-scalar-for-record", "A scalar cannot satisfy a record output", tiny.replace('return { value: "ok" }', 'return "ok"'));
+const scalarEscalation = `flow Esc 0.2.0 { model: "typesafe/jev-1.14" escalate_model: "openai/gpt-6-luna" max_state_tokens: 3 }
+input { x: string }
+output: "red" | "blue"
+start -> pick
+escalate pick { state: [input.x] ask: "abc" returns: output max_output_tokens: 2 on error -> return "blue" }`;
+check("escalate-scalar-output", "Escalating a scalar output prices the { value } envelope schema", scalarEscalation);
+check("escalate-scalar-then", "An explicit scalar returns type flows through then", scalarEscalation.replace("returns: output", "returns: string").replace("on error", 'then -> return "red" on error'));
 check("block-string-and-escapes", "Block strings dedent and escapes decode", simple.replace('"Pick a lane."', '"""\n    First \\u{1F680}\n      nested\n\n    Last\n  """'));
 
 for (const { name, description, source, policy } of checks) {
@@ -445,14 +478,14 @@ for (const [file, source, rows] of evalFiles) {
   await emit("eval", file, { description: `Runs of examples/${file}.jevy`, source, options: { model: "mock", escalationModel: "mock", provider: "mock" }, cases });
 }
 
-// Edge semantics shared by every host: defaults, failure precedence, escalation, and redaction.
+// Edge semantics shared by every host: defaults, failure precedence, escalation, and scalar outputs.
 const defaultRoute = simple.replace('right: "Right" } }', 'right: "Right" } min_confidence: 0.8 default: right }');
 const escalationFlow = simple.replace('  on error', '  on uncertain -> second_pass\n  on error')
   .replace('right: "Right" } }', 'right: "Right" } min_confidence: 0.75 }')
   + 'escalate second_pass { state: [input.x] ask: "Try again." returns: output on error -> return { value: "fallback" } }';
-const sensitiveFlow = simple.replace("x: string", "x: string = \"fallback\" token: string @sensitive")
-  .replace("start -> choose", 'start -> rules\nguard rules { when input.token == "" -> return { value: "deny" } else -> choose }')
-  .replace('value: "left"', "value: lower(input.token)");
+const scalarFlow = scalarSource.replace("  on error", "  on uncertain -> second_pass\n  on error")
+  .replace('right: "Right" } }', 'right: "Right" } min_confidence: 0.75 }')
+  + 'escalate second_pass { state: [input.x] ask: "Try again." returns: output on error -> return "human" }\n';
 const edges = [
   ["match-choice", simple, [
     ["left", { x: "a" }, { judge: { choose: { result: choiceAnswer("left") } } }],
@@ -482,9 +515,18 @@ const edges = [
     ["schema violation takes on error", { x: "first" }, { judge: { choose: { result: choiceAnswer("left", 0.3) } }, escalate: { second_pass: { other: 1 } } }],
     ["escalation error takes on error", { x: "first" }, { judge: { choose: { result: choiceAnswer("left", 0.3) } }, escalate: { second_pass: new AdapterError("network") } }],
   ]],
-  ["sensitive-redaction", sensitiveFlow, [
-    ["sensitive read is redacted from the trace", { token: "SENSITIVE-canary", extra: "extra-canary" }, { judge: { choose: { result: choiceAnswer("left") } } }, { includeState: true }],
-    ["guard denies empty token", { token: "" }, {}],
+  ["scalar-output", scalarFlow, [
+    ["guard returns a scalar without the model", { x: "a", amount: 500 }, {}],
+    ["guard reaches a scalar leaf", { x: "a", amount: -1 }, {}],
+    ["match returns a scalar", { x: "a", amount: 5 }, { judge: { choose: { result: choiceAnswer("right") } } }, { includeState: true }],
+    ["judgment error returns a scalar", { x: "a", amount: 5 }, { judge: { choose: new AdapterError("timeout") } }],
+    ["escalation answer is unwrapped from its envelope", { x: "a", amount: 5 }, { judge: { choose: { result: choiceAnswer("left", 0.3) } }, escalate: { second_pass: { value: "slow" } } }],
+    ["bare scalar escalation is a schema violation", { x: "a", amount: 5 }, { judge: { choose: { result: choiceAnswer("left", 0.3) } }, escalate: { second_pass: "slow" } }],
+    ["escalation outside the union is a schema violation", { x: "a", amount: 5 }, { judge: { choose: { result: choiceAnswer("left", 0.3) } }, escalate: { second_pass: { value: "wire" } } }],
+  ]],
+  ["escalation-record-union", recordUnion, [
+    ["a record union travels inside the envelope", { x: "a" }, { escalate: { decide_payment: { value: { value: "card" } } } }],
+    ["an unwrapped record union is a schema violation", { x: "a" }, { escalate: { decide_payment: { value: "card" } } }],
   ]],
 ];
 for (const [file, source, rows] of edges) {

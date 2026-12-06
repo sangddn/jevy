@@ -1,4 +1,4 @@
-flow PagerRouter 0.1.0 {
+flow PagerRouter 0.2.0 {
   max_calls: 1
 }
 
@@ -8,7 +8,7 @@ input {
   deploy_age_min: number
 }
 
-output { action: "page_security" | "page_oncall" | "roll_back" | "snooze" | "ticket" }
+output: "page_security" | "page_oncall" | "roll_back" | "snooze" | "ticket"
 start -> read_alert
 
 // The model reads the alert text. Tier and deploy age never leave your process.
@@ -21,20 +21,14 @@ judge read_alert {
   flapping: bool { ask: "Does this read like a noisy check that flaps on its own?" }
 
   // When unsure, wake a person.
-  on uncertain -> page_oncall
-  on error -> page_oncall
+  on uncertain -> return "page_oncall"
+  on error -> return "page_oncall"
   route {
-    when security -> page_security
-    when data_loss -> page_oncall
-    when customers_hit and input.deploy_age_min <= 30 -> roll_back
-    when customers_hit and input.tier == 1 -> page_oncall
-    when flapping -> snooze
-    else -> ticket
+    when security -> return "page_security"
+    when data_loss -> return "page_oncall"
+    when customers_hit and input.deploy_age_min <= 30 -> return "roll_back"
+    when customers_hit and input.tier == 1 -> return "page_oncall"
+    when flapping -> return "snooze"
+    else -> return "ticket"
   }
 }
-
-leaf page_security { return { action: "page_security" } }
-leaf page_oncall { return { action: "page_oncall" } }
-leaf roll_back { return { action: "roll_back" } }
-leaf snooze { return { action: "snooze" } }
-leaf ticket { return { action: "ticket" } }

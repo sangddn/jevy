@@ -16,8 +16,7 @@
       "estimateModels": [
         "gpt-6-luna"
       ],
-      "nodeCount": 1,
-      "sensitiveFields": []
+      "nodeCount": 1
     }
   }
 }

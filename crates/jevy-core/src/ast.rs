@@ -60,7 +60,6 @@ pub struct Field {
     pub name: String,
     pub span: Span,
     pub ty: TypeExpr,
-    pub sensitive: bool,
     pub default: Option<Scalar>,
 }
 
@@ -192,7 +191,8 @@ pub struct Program {
     pub header: Vec<Entry<HeaderValue>>,
     pub types: Vec<Entry<TypeExpr>>,
     pub input: Vec<Field>,
-    pub output: Vec<Field>,
+    /// A record block (`output { ... }`) parses as a record type expression.
+    pub output: TypeExpr,
     pub start: Named,
     pub nodes: Vec<Node>,
 }
@@ -248,7 +248,6 @@ impl Field {
     pub fn to_json(&self) -> Value {
         let mut fields = named(&self.name, self.span);
         fields.push(("type", self.ty.to_json()));
-        fields.push(("sensitive", self.sensitive.into()));
         if let Some(default) = &self.default {
             fields.push(("default", default.to_json()));
         }
@@ -426,7 +425,7 @@ impl Program {
         ));
         fields.push(("types", self.types.iter().map(|e| entry(e, TypeExpr::to_json)).collect()));
         fields.push(("input", self.input.iter().map(Field::to_json).collect()));
-        fields.push(("output", self.output.iter().map(Field::to_json).collect()));
+        fields.push(("output", self.output.to_json()));
         fields.push(("start", object(named(&self.start.name, self.start.span))));
         fields.push(("nodes", self.nodes.iter().map(Node::to_json).collect()));
         object(fields)

@@ -10,17 +10,17 @@ A small, statically checked language for decision programs: explicit rules paire
 
 A decision program takes an input and picks an outcome. Part of that work is plain code, like checking a deploy age, a customer tier, or a refund window. The rest is a judgment call a decision (system-1) model like Jev can score as a probability, like whether an alert is hitting real customers or whether an email expects a reply.
 
-`jevy` puts both halves in a single `.jevy` file. You declare the inputs, the questions to score, the confidence thresholds, and the ordered rules that pick the action. Local or sensitive fields stay in your process, and uncertain or failed calls always route to an explicit fallback.
+`jevy` puts both halves in a single `.jevy` file. You declare the inputs, the questions to score, the confidence thresholds, and the ordered rules that pick the action. Only fields you explicitly put in `state` are sent to the model, and uncertain or failed calls always route to an explicit fallback.
 
 ## Example
 
 [`examples/pager-router.jevy`](examples/pager-router.jevy):
 
 ```jevy
-flow PagerRouter 0.1.0 { max_calls: 1 }
+flow PagerRouter 0.2.0 { max_calls: 1 }
 
 input { alert: string  tier: number  deploy_age_min: number }
-output { action: "page_security" | "page_oncall" | "roll_back" | "snooze" | "ticket" }
+output: "page_security" | "page_oncall" | "roll_back" | "snooze" | "ticket"
 start -> read_alert
 
 judge read_alert {
@@ -31,23 +31,17 @@ judge read_alert {
   customers_hit: bool { ask: "Are real customers failing right now?" }
   flapping: bool { ask: "Does this read like a noisy check that flaps on its own?" }
 
-  on uncertain -> page_oncall
-  on error -> page_oncall
+  on uncertain -> return "page_oncall"
+  on error -> return "page_oncall"
   route {
-    when security -> page_security
-    when data_loss -> page_oncall
-    when customers_hit and input.deploy_age_min <= 30 -> roll_back
-    when customers_hit and input.tier == 1 -> page_oncall
-    when flapping -> snooze
-    else -> ticket
+    when security -> return "page_security"
+    when data_loss -> return "page_oncall"
+    when customers_hit and input.deploy_age_min <= 30 -> return "roll_back"
+    when customers_hit and input.tier == 1 -> return "page_oncall"
+    when flapping -> return "snooze"
+    else -> return "ticket"
   }
 }
-
-leaf page_security { return { action: "page_security" } }
-leaf page_oncall { return { action: "page_oncall" } }
-leaf roll_back { return { action: "roll_back" } }
-leaf snooze { return { action: "snooze" } }
-leaf ticket { return { action: "ticket" } }
 ```
 
 Only `input.alert` is sent to the model. `tier` and `deploy_age_min` stay local.
@@ -67,7 +61,7 @@ const input = {
 
 const adapter = openRouterAdapter({ apiKey: process.env.OPENROUTER_API_KEY! });
 const { output, trace } = await jevy(source, input, { adapter });
-console.log(output);               // { action: "roll_back" }
+console.log(output);               // "roll_back"
 console.error(formatTrace(trace)); // exact probabilities + which rule fired
 ```
 
@@ -75,7 +69,7 @@ console.error(formatTrace(trace)); // exact probabilities + which rule fired
 
 Because a `.jevy` flow is a constrained file rather than arbitrary code, you can store it as data, diff it in git, and verify it before it ships:
 
-- **No silent leaks:** `@sensitive` inputs cannot enter a model's `state` (`JY301`).
+- **Explicit model state boundary:** only fields you project in `state: [...]` are sent to the model; local rules run in-process. (Note that local traces still record returned outputs, and `--trace-state` or `jevy render --input` include local values you supply.)
 - **Fail-closed routing:** every `judge` node must handle low-confidence or failed answers via `on uncertain`, `on error`, or a question `default` (`JY106`).
 - **Termination and exhaustiveness:** the flow graph must be acyclic (`JY101`), `match` blocks must cover every option (`JY103`), and types narrow across guards and branches (`JY201`–`JY205`).
 - **Call and cost bounds:** static checks enforce `max_calls` and `max_cost_usd` on the worst path (`JY401`–`JY402`).
@@ -122,10 +116,10 @@ Point Claude Code, Codex, or Cursor at:
 
 ## Backends
 
-`.jevy` is a language-agnostic format backed by a 182-case JSON conformance suite (`conformance/`):
+`.jevy` is a language-agnostic format backed by a 197-case JSON conformance suite (`conformance/`):
 
 - **TypeScript** (`src/`): zero-dependency runtime for Node, Bun, Deno, Cloudflare Workers, and browsers.
-- **Rust core** (`crates/jevy-core`): sans-IO compiler, normalizer, and stepping evaluator with bindings for **WASM** (`crates/jevy-wasm`), **Python** (`crates/jevy-python`), and **C / Swift / Go** (`crates/jevy-c`, `include/jevy.h`).
+- **Rust core** (`crates/jevy-core`): sans-IO compiler, normalizer, and stepping evaluator with bindings for **WASM** (`crates/jevy-wasm`), **Python** (`crates/jevy-python`), and **C / Swift / Go** (`crates/jevy-c`, `crates/jevy-c/include/jevy.h`).
 
 ## Examples
 

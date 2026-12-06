@@ -1,0 +1,19 @@
+{
+  "description": "Escalating a scalar output prices the { value } envelope schema",
+  "source": "flow Esc 0.2.0 { model: \"typesafe/jev-1.14\" escalate_model: \"openai/gpt-6-luna\" max_state_tokens: 3 }\ninput { x: string }\noutput: \"red\" | \"blue\"\nstart -> pick\nescalate pick { state: [input.x] ask: \"abc\" returns: output max_output_tokens: 2 on error -> return \"blue\" }",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 1,
+      "maxTotalCalls": 1,
+      "worstCaseCostUsd": 0.0000058,
+      "worstCaseLatencyMs": 3000,
+      "estimateModels": [
+        "openai/gpt-6-luna"
+      ],
+      "nodeCount": 1
+    }
+  }
+}

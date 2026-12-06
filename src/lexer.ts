@@ -97,7 +97,7 @@ export function* lex(source: string): Generator<Token, void> {
         advance(); advance();
       } else {
         advance();
-        if (!"{}[]():,.|?=<>@".includes(c)) fail(`Unexpected character ${JSON.stringify(c)}`);
+        if (!"{}[]():,.|?=<>".includes(c)) fail(`Unexpected character ${JSON.stringify(c)}`);
       }
       yield token("punct");
     }

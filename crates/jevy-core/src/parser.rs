@@ -194,7 +194,7 @@ impl Parser {
         self.expect("input")?;
         let input = self.fields()?;
         self.expect("output")?;
-        let output = self.fields()?;
+        let output = self.output_type()?;
         self.expect("start")?;
         self.expect("->")?;
         let start = self.name_allowing(true)?;
@@ -215,13 +215,22 @@ impl Parser {
             let field = p.name()?;
             p.expect(":")?;
             let ty = p.ty()?;
-            let sensitive = p.eat("@")?;
-            if sensitive {
-                p.expect("sensitive")?;
-            }
             let default = if p.eat("=")? { Some(p.literal()?) } else { None };
-            Ok(Field { name: field.name, span: field.span, ty, sensitive, default })
+            Ok(Field { name: field.name, span: field.span, ty, default })
         })
+    }
+
+    /// `output: Type` declares any output type; `output { ... }` is shorthand for a record.
+    fn output_type(&mut self) -> Parse<TypeExpr> {
+        if self.eat(":")? {
+            return self.ty();
+        }
+        if !self.at("{")? {
+            return self.error("\":\" or \"{\"");
+        }
+        let span = self.peek()?.span;
+        let fields = self.fields()?;
+        Ok(TypeExpr { kind: TypeExprKind::Record(fields), span: self.span(span) })
     }
 
     fn ty(&mut self) -> Parse<TypeExpr> {
@@ -635,4 +644,34 @@ fn valid_semver(version: &str) -> bool {
 /// Parses a flow, stopping at the first syntax diagnostic (`JY001`–`JY003`).
 pub fn parse_flow(source: &str) -> Result<Program, Diagnostic> {
     Parser { lexer: Lexer::new(source), queue: VecDeque::new(), last: None, depth: 0 }.program()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FLOW: &str = "flow T 0.2.0 {}\ninput { x: string }\nOUTPUT\nstart -> a\nleaf a { return \"ok\" }";
+
+    fn output(decl: &str) -> Result<TypeExpr, Diagnostic> {
+        parse_flow(&FLOW.replace("OUTPUT", decl)).map(|program| program.output)
+    }
+
+    #[test]
+    fn output_takes_a_record_block_or_any_type() {
+        let block = output("output { value: string }").unwrap();
+        assert!(matches!(&block.kind, TypeExprKind::Record(fields) if fields.len() == 1 && fields[0].name == "value"));
+        assert_eq!((block.span.line, block.span.col, block.span.end_col), (3, 8, 25));
+        assert!(matches!(output("output: { value: string }").unwrap().kind, TypeExprKind::Record(_)));
+        assert!(matches!(output(r#"output: "a" | "b""#).unwrap().kind, TypeExprKind::Union(m) if m.len() == 2));
+        assert_eq!(output("output: boolean").unwrap().kind, TypeExprKind::Boolean);
+        assert_eq!(output("output: Lane").unwrap().kind, TypeExprKind::Alias("Lane".into()));
+    }
+
+    #[test]
+    fn output_without_a_type_and_sensitive_annotations_are_syntax_errors() {
+        let missing = output("output string").unwrap_err();
+        assert_eq!((missing.code.as_str(), missing.message.as_str()), ("JY002", r#"Expected ":" or "{", found "string""#));
+        let annotated = parse_flow(&FLOW.replace("x: string", "x: string @sensitive")).unwrap_err();
+        assert_eq!((annotated.code.as_str(), annotated.message.as_str()), ("JY001", r#"Unexpected character "@""#));
+    }
 }

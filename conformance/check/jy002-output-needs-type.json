@@ -1,0 +1,21 @@
+{
+  "description": "output takes a colon and a type, or a record block",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ninput { x: string }\noutput string\nstart -> a\nleaf a { return { value: \"ok\" } }\n",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY002",
+        "severity": "error",
+        "span": {
+          "line": 3,
+          "col": 8,
+          "endLine": 3,
+          "endCol": 14
+        },
+        "message": "Expected \":\" or \"{\", found \"string\""
+      }
+    ],
+    "analysis": null
+  }
+}

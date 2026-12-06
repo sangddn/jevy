@@ -1,4 +1,4 @@
-flow PrReviewGate 0.1.0 {
+flow PrReviewGate 0.2.0 {
   max_calls: 1
 }
 
@@ -11,13 +11,13 @@ input {
   test_summary: string
 }
 
-output { lane: "auto_approve" | "request_changes" | "security_review" | "human_review" }
+output: "auto_approve" | "request_changes" | "security_review" | "human_review"
 start -> hard_rules
 
 guard hard_rules {
   when input.touches_auth or any_in(input.changed_paths, ["security/policy.yml", "auth/permissions.ts"])
-    -> return { lane: "security_review" }
-  when input.has_migration or input.lines_changed > 400 -> human_review
+    -> return "security_review"
+  when input.has_migration or input.lines_changed > 400 -> return "human_review"
   else -> evaluate_change
 }
 
@@ -36,13 +36,11 @@ judge evaluate_change {
     min_margin: 0.4
   }
 
-  on uncertain -> human_review
-  on error -> human_review
+  on uncertain -> return "human_review"
+  on error -> return "human_review"
   route {
-    when breaking_risk or test_adequacy == "missing" -> return { lane: "request_changes" }
-    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: "auto_approve" }
-    else -> human_review
+    when breaking_risk or test_adequacy == "missing" -> return "request_changes"
+    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return "auto_approve"
+    else -> return "human_review"
   }
 }
-
-leaf human_review { return { lane: "human_review" } }

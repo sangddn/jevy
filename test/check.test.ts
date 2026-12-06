@@ -39,7 +39,6 @@ test.each([
   ["JY204", tiny.replace('value: "ok"', 'value: 1'), "leaf a"],
   ["JY204", tiny.replace('value: "ok"', 'other: "ok"'), "leaf a"],
   ["JY205", simple.replace('right: "Right" } }', 'right: "Right" } default: miss }'), "result: choice"],
-  ["JY301", simple.replace("x: string", "x: string @sensitive").replace("[input.x]", "{ sent: lower(input.x) }"), "state:"],
 ] as const)("%s points to the offending line (%#)", (code, source, marker) => {
   const { ok, diagnostics, analysis } = checkFlow(source);
   expect(ok).toBe(false);
@@ -58,7 +57,6 @@ test("retention policy cannot be overridden by the flow", () => {
 
 test.each([
   ["JY107", tiny.replace(/leaf a .*/, 'guard a { when true -> return { value: "first" } else -> return { value: "dead" } }')],
-  ["JY303", tiny.replace("x: string", "x: string @sensitive")],
   ["JY501", simple.replace("Pick a lane.", "Pick ${input.x}.")],
 ])("%s is non-blocking", (code, source) => {
   const result = checkFlow(source);
@@ -172,11 +170,64 @@ escalate e { state: [input.flag] ask: "abc" returns: output max_output_tokens: 2
   ]);
 });
 
-test("a nested sensitive field taints its parent record, not its public sibling", () => {
-  const source = simple.replace("input { x: string }", "type Data = { public: string secret: string @sensitive }\ninput { x: Data }");
-  expect(checkFlow(source).diagnostics).toMatchObject([{ code: "JY301", span: { line: 7 } }]);
-  const projected = source.replace("[input.x]", "{ headline: input.x.public }");
-  expect(checkFlow(projected)).toMatchObject({ ok: true, diagnostics: [{ code: "JY303" }] });
+const scalar = `${header}
+type Action = "approve" | "deny"
+input { amount: number }
+output: Action
+start -> rules
+guard rules {
+  when input.amount > 100 -> return "deny"
+  else -> approve
+}
+leaf approve { return "approve" }
+`;
+
+test("scalar outputs accept direct returns from guards, leaves, and judgments", () => {
+  expect(checkFlow(scalar)).toMatchObject({ ok: true, diagnostics: [] });
+  expect(checkFlow(scalar.replace("output: Action", 'output: "approve" | "deny"'))).toMatchObject({ ok: true });
+  expect(checkFlow(scalar.replace('return "deny"', 'return "wire"')).diagnostics)
+    .toMatchObject([{ code: "JY204", message: "Return does not conform to output", span: { line: 7 } }]);
+  expect(checkFlow(scalar.replace('return "deny"', 'return { action: "deny" }')).diagnostics).toMatchObject([{ code: "JY204" }]);
+  const judged = simple.replace("output { value: string }", 'output: "left" | "right" | "error"')
+    .replace(/return \{ value: ("\w+") \}/g, "return $1");
+  expect(checkFlow(judged)).toMatchObject({ ok: true, diagnostics: [] });
+});
+
+test.each([
+  ["string", 'return "ok"', true],
+  ["number", "return input.n", true],
+  ["boolean", "return input.n > 1", true],
+  ["string", "return input.n", false],
+  ["number?", "return null", true],
+  ["string[]", 'return ["a", "b"]', true],
+])("output: %s accepts %s: %s", (type, ret, ok) => {
+  const source = `${header}\ninput { n: number }\noutput: ${type}\nstart -> a\nleaf a { ${ret} }`;
+  expect(checkFlow(source).ok).toBe(ok);
+});
+
+test("record outputs and leaf nodes keep working alongside scalar outputs", () => {
+  const record = `${header}
+input { amount: number }
+output { lane: "a" | "b" priority: number = 0 }
+start -> rules
+guard rules { when input.amount > 3 -> high else -> return { lane: "b" } }
+leaf high { return { lane: "a" priority: 2 } }`;
+  expect(checkFlow(record)).toMatchObject({ ok: true, diagnostics: [] });
+  expect(checkFlow(record.replace('{ lane: "b" }', '"b"')).diagnostics).toMatchObject([{ code: "JY204" }]);
+});
+
+test("escalation answers outside a record travel in a { value } envelope", () => {
+  const source = `flow Esc 0.2.0 { model: "typesafe/jev-1.14" escalate_model: "openai/gpt-6-luna" max_state_tokens: 3 }
+input { x: string }
+output: "red" | "blue"
+start -> pick
+escalate pick { state: [input.x] ask: "abc" returns: output max_output_tokens: 2 on error -> return "blue" }`;
+  const wire = '{"type":"object","properties":{"value":{"type":"string","enum":["red","blue"]}},"required":["value"],"additionalProperties":false}';
+  const bound = ((3 + Math.ceil(("abc" + wire).length / 3)) * 0.1 + 2 * 0.5) / 1_000_000;
+  const result = checkFlow(source);
+  expect(result).toMatchObject({ ok: true, diagnostics: [] });
+  expect(result.analysis?.worstCaseCostUsd).toBeCloseTo(bound, 14);
+  expect(checkFlow(source.replace('return "blue"', 'return { value: "blue" }')).diagnostics).toMatchObject([{ code: "JY204" }]);
 });
 
 test("diamond DAG and on error / on uncertain branches do not double-count or under-count bounds", () => {

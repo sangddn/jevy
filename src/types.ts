@@ -141,6 +141,19 @@ export function emitSchema(type: Type): object {
   }
 }
 
+/** Strict structured-output APIs require an object at the schema root, so a non-record
+ * escalation answer travels inside a one-field `{ value }` envelope. Records travel as-is. */
+export function escalationWire(answer: Type): Type {
+  return answer.kind === "record" ? answer : { kind: "record", fields: [{ name: "value", type: answer }] };
+}
+
+/** Validates decoded escalation JSON against the wire shape and unwraps the envelope. */
+export function decodeEscalation(answer: Type, decoded: unknown): Validated {
+  const result = validate(escalationWire(answer), decoded, "strict");
+  if (!result.ok || answer.kind === "record") return result;
+  return { ok: true, value: (result.value as Record<string, unknown>).value };
+}
+
 export interface Issue { path: string; message: string }
 type Mode = "input" | "output" | "strict";
 type Validated = { ok: true; value: unknown } | { ok: false; issues: Issue[] };

@@ -1,0 +1,159 @@
+{
+  "description": "Edge semantics: escalation-record-union",
+  "source": "flow Test 0.1.0 { model: \"typesafe/jev-1.14\" }\ntype Pick = { value: \"card\" } | { value: \"cash\" }\ninput { x: string }\noutput { value: \"card\" | \"cash\" }\nstart -> decide_payment\nescalate decide_payment {\n  state: [input.x]\n  ask: \"Which payment method?\"\n  returns: Pick\n  then -> return { value: answer.value }\n  on error -> return { value: \"cash\" }\n}",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "a record union travels inside the envelope",
+      "input": {
+        "x": "a"
+      },
+      "responses": {
+        "decide_payment": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "{\"value\":{\"value\":\"card\"}}"
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "card"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "value": {
+                "value": "card"
+              },
+              "kind": "escalate",
+              "nodeId": "decide_payment",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "then",
+                  "taken": true
+                }
+              ],
+              "succeeded": true,
+              "matchedBranch": "then",
+              "next": "decide_payment:return:then"
+            },
+            {
+              "kind": "return",
+              "nodeId": "decide_payment",
+              "output": {
+                "value": "card"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 0,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    },
+    {
+      "name": "an unwrapped record union is a schema violation",
+      "input": {
+        "x": "a"
+      },
+      "responses": {
+        "decide_payment": {
+          "provider": "mock",
+          "model": "mock",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "content": "{\"value\":\"card\"}"
+        }
+      },
+      "expected": {
+        "output": {
+          "value": "cash"
+        },
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": null,
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "errorCode": "schema_violation",
+              "kind": "escalate",
+              "nodeId": "decide_payment",
+              "model": "mock",
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on error",
+                  "taken": true
+                }
+              ],
+              "succeeded": false,
+              "matchedBranch": "on error",
+              "next": "decide_payment:return:on error"
+            },
+            {
+              "kind": "return",
+              "nodeId": "decide_payment",
+              "output": {
+                "value": "cash"
+              }
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 0,
+          "escalateCalls": 1,
+          "flowName": "Test",
+          "flowVersion": "0.1.0"
+        }
+      }
+    }
+  ]
+}

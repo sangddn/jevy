@@ -1,6 +1,6 @@
 {
   "description": "examples/pr-review-gate.jevy checks clean within one judgment",
-  "source": "flow PrReviewGate 0.1.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput { lane: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\" }\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return { lane: \"security_review\" }\n  when input.has_migration or input.lines_changed > 400 -> human_review\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> human_review\n  on error -> human_review\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return { lane: \"request_changes\" }\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return { lane: \"auto_approve\" }\n    else -> human_review\n  }\n}\n\nleaf human_review { return { lane: \"human_review\" } }\n",
+  "source": "flow PrReviewGate 0.2.0 {\n  max_calls: 1\n}\n\ninput {\n  changed_paths: string[]\n  lines_changed: number\n  touches_auth: boolean\n  has_migration: boolean\n  summary: string\n  test_summary: string\n}\n\noutput: \"auto_approve\" | \"request_changes\" | \"security_review\" | \"human_review\"\nstart -> hard_rules\n\nguard hard_rules {\n  when input.touches_auth or any_in(input.changed_paths, [\"security/policy.yml\", \"auth/permissions.ts\"])\n    -> return \"security_review\"\n  when input.has_migration or input.lines_changed > 400 -> return \"human_review\"\n  else -> evaluate_change\n}\n\njudge evaluate_change {\n  state: [input.summary, input.test_summary]\n  breaking_risk: bool {\n    ask: \"Does this change plausibly break an existing caller or stored data?\"\n    min_confidence: 0.65\n  }\n  test_adequacy: choice {\n    ask: \"Does the described coverage exercise the changed behavior?\"\n    options {\n      adequate: \"Tests exercise the changed behavior and likely regression.\"\n      missing: \"The changed behavior has no meaningful coverage.\"\n    }\n    min_margin: 0.4\n  }\n\n  on uncertain -> return \"human_review\"\n  on error -> return \"human_review\"\n  route {\n    when breaking_risk or test_adequacy == \"missing\" -> return \"request_changes\"\n    when input.lines_changed <= 60 and test_adequacy.confidence >= 0.7 -> return \"auto_approve\"\n    else -> return \"human_review\"\n  }\n}\n",
   "expected": {
     "ok": true,
     "diagnostics": [],
@@ -9,12 +9,11 @@
       "maxEscalateCalls": 0,
       "maxTotalCalls": 1,
       "worstCaseCostUsd": 0.000091266,
-      "worstCaseLatencyMs": 274,
+      "worstCaseLatencyMs": 273,
       "estimateModels": [
         "typesafe/jev-1.14"
       ],
-      "nodeCount": 3,
-      "sensitiveFields": []
+      "nodeCount": 2
     }
   }
 }

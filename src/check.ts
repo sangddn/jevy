@@ -1,11 +1,11 @@
-import { RESERVED, type Arm, type Entry, type Expr, type Field, type Named, type Program, type Question, type RawNode, type Target, type TypeExpr } from "./ast.js";
+import { RESERVED, type Arm, type Entry, type Named, type Program, type Question, type RawNode, type Target } from "./ast.js";
 import { PORTABLE_QUESTION_KEY, type JudgmentQuestion } from "./adapters/types.js";
 import { deepFreeze, tokenEstimate } from "./data.js";
 import { SyntaxDiagnostic, type Diagnostic, type Span } from "./diagnostics.js";
-import { accessesInput, infer, inputReads, narrowed, visitExpr, type QuestionType, type Scope } from "./expr.js";
+import { infer, narrowed, visitExpr, type QuestionType, type Scope } from "./expr.js";
 import { parseFlow } from "./parser.js";
 import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate, type PricingRate, type PricingTable } from "./pricing.js";
-import { BOOLEAN, NUMBER, emitSchema, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type Type } from "./types.js";
+import { BOOLEAN, NUMBER, emitSchema, escalationWire, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type Type } from "./types.js";
 
 export interface StaticAnalysis {
   maxJudgeCalls: number;
@@ -17,7 +17,6 @@ export interface StaticAnalysis {
   worstCaseLatencyMs: number;
   estimateModels: string[];
   nodeCount: number;
-  sensitiveFields: string[];
 }
 
 export interface CompilePolicy {
@@ -99,7 +98,7 @@ export function branchTargets(node: RawNode | CompiledNode): { edge: string; tar
 function inspect(program: Program, policy: CompilePolicy) {
   const diagnostics: Diagnostic[] = [];
   const report = (code: string, message: string, span: Span, hint?: string) => {
-    diagnostics.push({ code, message, span, severity: ["JY107", "JY303", "JY404", "JY501", "JY502"].includes(code) ? "warning" : "error",
+    diagnostics.push({ code, message, span, severity: ["JY107", "JY404", "JY501", "JY502"].includes(code) ? "warning" : "error",
       ...(hint ? { hint } : {}) });
   };
 
@@ -181,47 +180,10 @@ function inspect(program: Program, policy: CompilePolicy) {
   for (const node of nodes) dfs(node.name, node.span);
 
   const { resolve, record } = typeResolver(program.types, report);
-  const input = record(program.input), output = record(program.output);
+  const input = record(program.input), output = resolve(program.output);
   const inputScope: Scope = { input };
-  const aliases = new Map(program.types.map(type => [type.name, type.value]));
-  const sensitive = new Map<string, Field>();
-  function collectSensitive(expr: TypeExpr, key: string, seen: ReadonlySet<string>): void {
-    switch (expr.kind) {
-      case "record":
-        for (const field of expr.fields) {
-          const path = key + "." + field.name;
-          if (field.sensitive) sensitive.set(path, field);
-          else collectSensitive(field.type, path, seen);
-        }
-        break;
-      case "union": expr.members.forEach(member => collectSensitive(member, key, seen)); break;
-      case "array": case "optional": collectSensitive(expr.item, key, seen); break;
-      case "alias": {
-        const alias = aliases.get(expr.name);
-        if (alias && !seen.has(expr.name)) collectSensitive(alias, key, new Set([...seen, expr.name]));
-        break;
-      }
-    }
-  }
-  for (const field of program.input) {
-    if (field.sensitive) sensitive.set(field.name, field);
-    else collectSensitive(field.type, field.name, new Set());
-  }
-  const read = new Set<string>();
-
-  function inspectReads(expr: Expr, wire = false): void {
-    inputReads(expr, (path, node) => {
-      for (const name of sensitive.keys()) {
-        if (!accessesInput(path, name)) continue;
-        read.add(name);
-        if (wire) report("JY301", `Sensitive input "${name}" cannot enter a model's state`, node.span);
-      }
-    });
-  }
-
   function checkTargetType(target: Target, scope: Scope, known?: ReadonlySet<string>) {
     if (target.kind === "goto") return;
-    inspectReads(target.expr);
     const type = infer(target.expr, scope, report, known);
     if (!isSubtype(type, output, true)) {
       const optional = isSubtype(stripNulls(type), output, true);
@@ -238,7 +200,6 @@ function inspect(program: Program, policy: CompilePolicy) {
         checkTargetType(arm.target, scope);
         continue;
       }
-      inspectReads(arm.test);
       const type = infer(arm.test, scope, report);
       if (!isSubtype(type, BOOLEAN)) {
         const optional = isSubtype(stripNulls(type), BOOLEAN);
@@ -275,10 +236,7 @@ function inspect(program: Program, policy: CompilePolicy) {
     }
 
     uniqueNames(node.state, report, "JY009");
-    for (const item of node.state) {
-      inspectReads(item.value, true);
-      infer(item.value, inputScope, report);
-    }
+    for (const item of node.state) infer(item.value, inputScope, report);
 
     if (node.kind === "escalate") {
       lintPrompt(node.ask);
@@ -294,7 +252,7 @@ function inspect(program: Program, policy: CompilePolicy) {
       };
       if (node.then || !node.returns) checkTargetType(then, { input, answer });
       checkTargetType(node.error, inputScope);
-      const schema = diagnostics.some(d => d.severity === "error") ? {} : emitSchema(answer);
+      const schema = diagnostics.some(d => d.severity === "error") ? {} : emitSchema(escalationWire(answer));
       compiled.push([node.name, { ...node, model: selected, answer, schema, then,
         maxOutputTokens: node.maxOutputTokens?.value ?? 256 }]);
       continue;
@@ -387,9 +345,6 @@ function inspect(program: Program, policy: CompilePolicy) {
     }
     compiled.push([node.name, { ...node, model: node.model?.value ?? model, questions }]);
   }
-  for (const [name, field] of sensitive) {
-    if (!read.has(name)) report("JY303", `Sensitive input "${name}" is never read`, field.span);
-  }
 
   if (diagnostics.some(d => d.severity === "error")) return { diagnostics, flow: null };
   const compiledNodes = Object.fromEntries(compiled);
@@ -413,7 +368,7 @@ function inspect(program: Program, policy: CompilePolicy) {
     report("JY402", `Estimated cost of the worst path is $${worstCaseCostUsd.toPrecision(8)}, budget is $${costCap}`, property(header, "max_cost_usd")?.span ?? program.span);
 
   const staticAnalysis = { maxJudgeCalls, maxEscalateCalls, maxTotalCalls, worstCaseCostUsd, worstCaseLatencyMs,
-    estimateModels: [...estimateModels], nodeCount: nodes.length, sensitiveFields: [...sensitive.keys()] };
+    estimateModels: [...estimateModels], nodeCount: nodes.length };
   const flow: CompiledFlow = { name: program.name, version: program.version, start: start.name,
     nodes: compiledNodes, input, output, dataCollection, maxStateTokens, staticAnalysis };
   return { diagnostics, flow: diagnostics.some(d => d.severity === "error") ? null : deepFreeze(flow) };

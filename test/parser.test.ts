@@ -6,8 +6,27 @@ import { examples, header, simple } from "./support.js";
 test.each(examples)("parses $name with a model-free header", ({ name, source }) => {
   const parsed = parseFlow(source);
   expect(parsed.name).toBe(name);
-  expect(parsed.version).toBe("0.1.0");
+  expect(parsed.version).toBe("0.2.0");
   expect(parsed.header.map(entry => entry.name)).not.toContain("model");
+});
+
+test("output declares a record block or any type expression", () => {
+  const block = parseFlow(simple).output;
+  expect(block).toMatchObject({ kind: "record", fields: [{ name: "value", type: { kind: "string" } }],
+    span: { line: 3, col: 8, endLine: 3, endCol: 25 } });
+  expect(block.kind === "record" && block.fields[0]).not.toHaveProperty("sensitive");
+  const scalar = parseFlow(simple.replace("output { value: string }", 'output: "a" | "b"')).output;
+  expect(scalar).toMatchObject({ kind: "union", members: [{ kind: "literal", value: "a" }, { kind: "literal", value: "b" }] });
+  expect(parseFlow(simple.replace("output { value: string }", "output: boolean")).output).toMatchObject({ kind: "boolean" });
+  expect(parseFlow(simple.replace("output { value: string }", "output: { value: string }")).output).toMatchObject({ kind: "record" });
+});
+
+test("@sensitive is no longer syntax", () => {
+  const { diagnostics } = checkFlow(simple.replace("x: string", "x: string @sensitive"));
+  expect(diagnostics).toEqual([{ code: "JY001", severity: "error", message: 'Unexpected character "@"',
+    span: { line: 2, col: 19, endLine: 2, endCol: 20 } }]);
+  expect(checkFlow(simple.replace("output { value: string }", "output string")).diagnostics)
+    .toMatchObject([{ code: "JY002", message: 'Expected ":" or "{", found "string"' }]);
 });
 
 test("dedents block strings and preserves interior line breaks and relative indentation", () => {
