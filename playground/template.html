@@ -59,7 +59,7 @@
 </header>
 
 <main class="split">
-  <section class="pane code-pane" aria-label="Flow source">
+  <section class="pane code-pane" id="code-pane" aria-label="Flow source">
     <div class="code" id="code">
       <div class="code-stack">
         <pre class="hl" id="hl" aria-hidden="true"></pre>
@@ -80,6 +80,9 @@
       <div class="board" id="board" data-layout="wide"></div>
     </div>
     <div class="hud" id="hud">
+      <button type="button" class="ghost code-toggle" id="code-toggle" aria-pressed="true" aria-controls="code-pane" title="Hide code">
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect class="ct-fill" x="2.5" y="3" width="4" height="10" rx="0.5"/><rect x="2" y="2.75" width="12" height="10.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6.5 3v10" stroke="currentColor" stroke-width="1.4"/></svg>Code
+      </button>
       <button type="button" class="status" id="status" aria-label="Run metrics"></button>
       <button type="button" class="ghost" id="reset-layout" hidden title="Snap boxes back to default layout">Reset layout</button>
       <span class="trace-wrap">

@@ -811,6 +811,31 @@ export function mount(builtInExamples: Example[]) {
     setCodeWidth(cur + (e.key === "ArrowRight" ? 28 : -28));
   });
 
+  // ── Show / hide the code pane (HUD toggle, ⌘\ / Ctrl+\, ?code=0; ?chrome=0 hides the bar and HUD) ──
+  const params = new URLSearchParams(location.search);
+  const off = (v: string | null) => v !== null && /^(0|false|off|no)$/i.test(v);
+  const clean = params.get("clean") !== null && !off(params.get("clean"));
+  if (clean || off(params.get("chrome"))) document.documentElement.classList.add("chrome-off");
+  const codePane = $("code-pane"), codeToggle = $<HTMLButtonElement>("code-toggle");
+  const setCodeVisible = (show: boolean) => {
+    splitEl.classList.toggle("code-off", !show);
+    codePane.inert = !show;
+    splitter.inert = !show;
+    codeToggle.setAttribute("aria-pressed", String(show));
+    codeToggle.title = `${show ? "Hide" : "Show"} code (${isMac ? "⌘" : "Ctrl+"}\\)`;
+  };
+  codeToggle.addEventListener("click", () => setCodeVisible(splitEl.classList.contains("code-off")));
+  document.addEventListener("keydown", e => {
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "\\") {
+      e.preventDefault();
+      setCodeVisible(splitEl.classList.contains("code-off"));
+    }
+  });
+  // Start collapsed without animating, then let later toggles glide.
+  splitEl.classList.add("instant");
+  setCodeVisible(!(clean || off(params.get("code"))));
+  requestAnimationFrame(() => requestAnimationFrame(() => splitEl.classList.remove("instant")));
+
   // ── Theme toggle ────────────────────────────────────────────────────────
   const applyTheme = (t: "light" | "dark", persist: boolean) => {
     document.documentElement.dataset.theme = t;

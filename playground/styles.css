@@ -714,7 +714,21 @@ button { cursor: pointer; }
 .trace-pop { bottom: 40px; right: -40px; width: min(560px, calc(100vw - 24px)); max-height: min(60vh, 520px); overflow: auto; }
 .receipt { margin: 0; padding: 14px 16px; font: 12px/1.6 var(--mono); white-space: pre; color: var(--ink-2); }
 
+/* Code toggle: the panel glyph's left column is filled while the code pane is showing. */
+.code-toggle .ct-fill { fill: currentColor; opacity: 0; transition: opacity 0.18s; }
+.code-toggle[aria-pressed="true"] .ct-fill { opacity: 0.4; }
+.code-toggle[aria-pressed="false"] { color: var(--muted); }
+
 .splitter { display: none; }
+
+/* ── Distraction-free: ?chrome=0 drops the floating bar and HUD ───────── */
+:root.chrome-off { --top: 20px; }
+:root.chrome-off .bar, :root.chrome-off .hud { display: none; }
+
+/* ── Code hidden (toggle, ⌘\ or ?code=0): the diagram takes the full width ─ */
+@media (max-width: 959.98px) {
+  .split.code-off .code-pane { display: none; }
+}
 
 /* ── Desktop ─────────────────────────────────────────────────────────── */
 @media (min-width: 960px) {
@@ -735,6 +749,17 @@ button { cursor: pointer; }
   .view-pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
   .view-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding-top: calc(var(--top) - 12px); }
   .hud { position: absolute; right: 14px; bottom: 14px; margin: 0; }
+
+  .code-pane, .splitter {
+    transition: width 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), margin 0.34s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.22s ease, box-shadow 0.22s ease;
+  }
+  body.resizing .code-pane, .split.instant .code-pane, .split.instant .splitter { transition: none; }
+  .split.code-off .code-pane { width: 0; margin-left: 0; opacity: 0; box-shadow: none; pointer-events: none; }
+  .split.code-off .splitter { width: 0; opacity: 0; pointer-events: none; }
+  /* With the whole canvas to itself, the board sits in the optical middle; auto margins fall back to the top
+     when the board is taller than the view, so nothing is ever clipped. */
+  .split.code-off .view-scroll { display: flex; flex-direction: column; }
+  .split.code-off .board { margin-block: auto; flex: none; }
 }
 
 /* ── Phones ──────────────────────────────────────────────────────────── */
