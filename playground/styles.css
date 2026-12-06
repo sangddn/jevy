@@ -774,11 +774,11 @@ button { cursor: pointer; }
   .split.code-off .code-pane { display: none; }
 }
 
-/* ── Desktop ─────────────────────────────────────────────────────────── */
-@media (min-width: 960px) {
+/* ── Two-pane split (everything wider than phones) ────────────────────── */
+@media (min-width: 641px) {
   body { overflow: hidden; }
   .split { flex-direction: row; height: 100dvh; padding-top: 0; }
-  .code-pane { flex: none; width: var(--code-w, clamp(320px, 33vw, 480px)); height: auto; margin: var(--top) 0 12px 12px; }
+  .code-pane { flex: none; width: var(--code-w, clamp(300px, 60vw, 560px)); height: auto; margin: var(--top) 0 12px 12px; }
   .splitter {
     display: flex; align-items: center; justify-content: center; flex: none; width: 12px;
     margin: var(--top) 0 12px; cursor: col-resize; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -804,6 +804,9 @@ button { cursor: pointer; }
      when the board is taller than the view, so nothing is ever clipped. */
   .split.code-off .view-scroll { display: flex; flex-direction: column; }
   .split.code-off .board { margin-block: auto; flex: none; }
+}
+@media (min-width: 1120px) {
+  .code-pane { width: var(--code-w, clamp(340px, 34vw, 480px)); }
 }
 
 /* ── Phones ──────────────────────────────────────────────────────────── */

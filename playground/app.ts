@@ -780,7 +780,7 @@ export function mount(builtInExamples: Example[]) {
   // ── Resizable code panel (desktop) ──────────────────────────────────────
   const splitter = $("splitter");
   const splitEl = splitter.parentElement!;
-  const clampCodeWidth = (w: number) => Math.round(Math.max(240, Math.min(window.innerWidth - 360, w)));
+  const clampCodeWidth = (w: number) => Math.round(Math.max(220, Math.min(window.innerWidth - 260, w)));
   const setCodeWidth = (w: number | null) => {
     if (w === null) splitEl.style.removeProperty("--code-w");
     else splitEl.style.setProperty("--code-w", `${clampCodeWidth(w)}px`);
