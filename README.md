@@ -114,6 +114,14 @@ Point Claude Code, Codex, or Cursor at:
 - [`skills/jevy/SKILL.md`](skills/jevy/SKILL.md) — authoring skill (grammar, patterns, common mistakes, `JY*` fixes)
 - [`docs/reference.md`](docs/reference.md) — full language, normalization math, and CLI reference
 
+## Install
+
+```bash
+npm i @sangddn/jevy   # TypeScript / JavaScript (zero dependencies)
+pip install jevy      # Python (Rust core via PyO3)
+cargo add jevy-core   # Rust (sans-IO core)
+```
+
 ## Backends
 
 `.jevy` is a language-agnostic format backed by a 197-case JSON conformance suite (`conformance/`):
