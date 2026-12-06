@@ -50,7 +50,7 @@ Run it from TypeScript:
 
 ```ts
 import { readFile } from "node:fs/promises";
-import { formatTrace, jevy, openRouterAdapter } from "jevy";
+import { formatTrace, jevy, openRouterAdapter } from "@sangddn/jevy";
 
 const source = await readFile("examples/pager-router.jevy", "utf8");
 const input = {

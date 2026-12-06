@@ -1,5 +1,5 @@
 {
-  "name": "jevy",
+  "name": "@sangddn/jevy",
   "version": "0.2.0",
   "description": "A small, statically checked language for decision programs: explicit rules paired with system-1 decision models.",
   "keywords": [
