@@ -5,12 +5,23 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      publish_npm:
+        type: boolean
+        default: false
+      publish_pypi:
+        type: boolean
+        default: true
+      publish_crates:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 jobs:
   npm:
+    if: github.event_name == 'push' || inputs.publish_npm
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -30,6 +41,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   crates:
+    if: github.event_name == 'push' || inputs.publish_crates
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +52,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
   pypi-wheels:
+    if: github.event_name == 'push' || inputs.publish_pypi
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -68,6 +81,7 @@ jobs:
           path: crates/jevy-python/dist
 
   pypi-sdist:
+    if: github.event_name == 'push' || inputs.publish_pypi
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
