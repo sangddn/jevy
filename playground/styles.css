@@ -109,7 +109,14 @@ button { cursor: pointer; }
   background: rgba(255, 255, 255, 0.8); box-shadow: var(--float);
   backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
 }
-.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.03em; color: var(--ink); flex: none; margin-right: 4px; }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.03em; color: var(--ink); flex: none; margin-right: 0; }
+.gh-link {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; margin-right: 2px; border-radius: 999px;
+  color: var(--muted); text-decoration: none; transition: background 0.14s, color 0.14s;
+}
+.gh-link:hover { background: rgba(17, 17, 24, 0.055); color: var(--ink); }
+:root[data-theme="dark"] .gh-link:hover { background: rgba(255, 255, 255, 0.08); }
 .provider {
   position: relative; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; min-width: 0;
   border-radius: 999px; font-size: 13px; color: var(--ink-2); flex: 0 1 auto; transition: background 0.15s;
@@ -776,7 +783,7 @@ button { cursor: pointer; }
 .status.err { color: var(--err); }
 .ghost {
   flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px;
-  background: none; font-size: 12px; font-weight: 560; color: var(--ink-2); transition: background 0.14s, color 0.14s;
+  background: none; font-size: 12px; font-weight: 560; color: var(--ink-2); text-decoration: none; transition: background 0.14s, color 0.14s;
 }
 .ghost:hover { background: rgba(17, 17, 24, 0.055); }
 .ghost[aria-expanded="true"] { background: var(--wash); color: var(--ink); }
