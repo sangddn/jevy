@@ -634,7 +634,6 @@ export function createBoard(root: HTMLElement) {
     const dice = el("button", "dice", icon(DICE, 15));
     dice.type = "button";
     dice.setAttribute("aria-label", "Try another realistic case");
-    wireTip(dice, () => tipContent("Randomize case", "Walks through realistic test inputs across every branch."));
     dice.addEventListener("click", () => {
       dice.classList.remove("roll");
       void dice.offsetWidth;
@@ -744,18 +743,11 @@ export function createBoard(root: HTMLElement) {
 
   function gateNote(q: CompiledQuestion): HTMLElement | undefined {
     const parts: string[] = [];
-    const desc: string[] = [];
-    if (q.minConfidence !== undefined) {
-      parts.push(`conf ≥ ${q.minConfidence}`);
-      desc.push(`The top answer needs probability ${q.minConfidence} or higher.`);
-    }
-    if (q.minMargin !== undefined) {
-      parts.push(`margin ≥ ${q.minMargin}`);
-      desc.push(`The top answer must lead the runner-up by ${q.minMargin} or more.`);
-    }
+    if (q.minConfidence !== undefined) parts.push(`conf ≥ ${q.minConfidence}`);
+    if (q.minMargin !== undefined) parts.push(`margin ≥ ${q.minMargin}`);
     if (!parts.length) return undefined;
     const note = el("span", "q-gate", parts.join(" · "));
-    wireTip(note, () => tipContent("Confidence gate", desc.join(" "), "Below it, the judge routes to on uncertain."));
+    wireTip(note, () => "Below this → on uncertain");
     return note;
   }
 
@@ -773,13 +765,7 @@ export function createBoard(root: HTMLElement) {
     refs.qEls.set(q.name, row);
     wireCodeLink(row, q.span, new Set([q.name]));
 
-    const typeExplain = q.spec.type === "bool"
-      ? "Yes or no, returned as the probability of yes."
-      : q.spec.type === "score"
-        ? `One of ${levels} ordered levels. Rules can read ${q.name} (the level) or ${q.name}.expected (the weighted average).`
-        : `Exactly one of ${Object.keys(q.spec.criteria).length} options.`;
-    wireTip(nameEl, () => tipContent(q.name, q.spec.instructions, typeExplain));
-    wireTip(kindEl, () => tipContent(typeLabel, typeExplain));
+    wireTip(nameEl, () => q.spec.instructions);
     const top = el("div", "q-top", nameEl, value);
 
     const hotOf = (c: Ctx) => {
@@ -801,7 +787,7 @@ export function createBoard(root: HTMLElement) {
       const marks = t > 0 ? [...new Set([(1 - t) / 2, (1 + t) / 2])] : [];
       const bar = slider(`${q.name}: probability of yes`, p => host.setAnswer(nodeName, q.name, { type: "bool", p }));
       const boolCriteria = q.spec.criteria;
-      if (boolCriteria) wireTip(bar.el, () => tipContent(`${q.name} = yes`, boolCriteria.true, `No: ${boolCriteria.false}`));
+      if (boolCriteria) wireTip(bar.el, () => tipContent("", `Yes: ${boolCriteria.true}`, `No: ${boolCriteria.false}`));
       row.classList.add("bool");
       row.append(top, meta, bar.el);
       ups.push(c => {
@@ -834,7 +820,7 @@ export function createBoard(root: HTMLElement) {
         host.setAnswer(nodeName, q.name, { type: q.spec.type as "choice" | "score", probabilities: withShare(probsNow(), k, p) });
       }, true);
       const orow = el("div", "opt-row", lbl, bar.el, val);
-      if (crit) wireTip(lbl, () => tipContent(`${q.name} = ${k}`, crit, "Click to make this the top answer."));
+      if (!isScore && crit) wireTip(lbl, () => crit);
       lbl.addEventListener("click", () => {
         const probs = probsNow();
         const win = winnerOf(probs);
@@ -851,10 +837,7 @@ export function createBoard(root: HTMLElement) {
     row.append(top, meta, list);
     const unit = el("span", "q-unit", "expected");
     const num = el("span", "", "");
-    if (isScore) {
-      value.append(unit, num);
-      wireTip(value, () => tipContent(`${q.name}.expected`, "The probability-weighted average level, from 0 to " + (levels - 1) + ".", "Rules can compare against it directly."));
-    }
+    if (isScore) value.append(unit, num);
     ups.push(c => {
       const probs = probsNow();
       const win = winnerOf(probs);

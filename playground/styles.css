@@ -558,8 +558,9 @@ button { cursor: pointer; }
   display: flex; align-items: center; flex-wrap: wrap; gap: 0 5px; margin: 1px 0 5px; min-width: 0;
   font: 450 10.5px/15px var(--mono); color: var(--faint); letter-spacing: 0.005em;
 }
-.q-kind, .q-gate { cursor: help; transition: color 0.12s; white-space: nowrap; }
-.q-kind:hover, .q-gate:hover { color: var(--ink-2); }
+.q-kind { white-space: nowrap; }
+.q-gate { cursor: help; transition: color 0.12s; white-space: nowrap; }
+.q-gate:hover { color: var(--ink-2); }
 .q-dot { opacity: 0.7; }
 .q.hot .q-val { color: var(--model); }
 .q.low .q-val, .q.low .q-gate { color: var(--err); }
@@ -739,20 +740,20 @@ button { cursor: pointer; }
 .sp:hover { background: rgba(17, 17, 24, 0.032); }
 .sp.hot { background: var(--fired); color: var(--ink); }
 
-/* ── Things-style floating tooltip popover ───────────────────────────── */
+/* ── Compact floating tooltip popover ────────────────────────────────── */
 .ftip {
-  position: fixed; z-index: 80; pointer-events: none; max-width: 300px;
-  padding: 12px 16px 13px; border-radius: 14px; background: var(--card); color: var(--ink);
-  box-shadow: var(--tip-shadow); font-size: 12.5px; line-height: 1.45;
+  position: fixed; z-index: 80; pointer-events: none; max-width: 240px;
+  padding: 6px 10px; border-radius: 8px; background: var(--card); color: var(--ink);
+  box-shadow: var(--tip-shadow); font-size: 11.5px; line-height: 1.38;
   animation: ftip-in 0.12s ease-out;
 }
 @keyframes ftip-in { from { opacity: 0; transform: translateY(3px); } }
-.ftip-box { display: flex; flex-direction: column; gap: 4px; }
-.ftip-title { font: 600 11.5px var(--mono); color: var(--muted); letter-spacing: 0.005em; }
-.ftip-body { color: var(--ink); font-size: 13px; line-height: 1.45; }
-.ftip-meta { color: var(--muted); font-size: 12px; line-height: 1.4; }
-.ftip-kv { gap: 6px; min-width: 220px; }
-.kv-row { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; font-size: 12.5px; }
+.ftip-box { display: flex; flex-direction: column; gap: 3px; }
+.ftip-title { font: 600 11px var(--mono); color: var(--muted); letter-spacing: 0.005em; }
+.ftip-body { color: var(--ink); font-size: 11.5px; line-height: 1.38; }
+.ftip-meta { color: var(--muted); font-size: 11px; line-height: 1.35; }
+.ftip-kv { gap: 5px; min-width: 200px; padding: 3px 2px; }
+.kv-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; font-size: 11.5px; }
 .kv-k { color: var(--muted); white-space: nowrap; }
 .kv-v { font-weight: 500; color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; white-space: pre; }
 
