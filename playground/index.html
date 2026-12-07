@@ -129,21 +129,21 @@ button { cursor: pointer; }
 /* ── Floating bar: clean spacing, zero vertical dividers ───────────────── */
 .bar {
   position: fixed; z-index: 40; top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
-  display: flex; align-items: center; gap: 6px; height: 40px; padding: 4px 4px 4px 16px;
+  display: flex; align-items: center; gap: 4px; height: 40px; padding: 4px 4px 4px 16px;
   max-width: calc(100vw - 16px); border-radius: 999px;
   background: rgba(255, 255, 255, 0.8); box-shadow: var(--float);
   backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
 }
-.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.03em; color: var(--ink); flex: none; margin-right: 0; }
+.brand { font-weight: 700; font-size: 15px; letter-spacing: -0.03em; color: var(--ink); flex: none; margin-right: 0; line-height: 1; }
 .gh-link {
   flex: none; display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; margin-right: 2px; border-radius: 999px;
+  width: 24px; height: 24px; margin-left: -1px; margin-right: 2px; border-radius: 999px;
   color: var(--muted); text-decoration: none; transition: background 0.14s, color 0.14s;
 }
 .gh-link:hover { background: rgba(17, 17, 24, 0.055); color: var(--ink); }
 :root[data-theme="dark"] .gh-link:hover { background: rgba(255, 255, 255, 0.08); }
 .provider {
-  position: relative; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 10px; min-width: 0;
+  position: relative; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px; min-width: 0;
   border-radius: 999px; font-size: 13px; color: var(--ink-2); flex: 0 1 auto; transition: background 0.15s;
 }
 .provider:hover, .provider:focus-within { background: rgba(17, 17, 24, 0.045); }
@@ -156,21 +156,22 @@ button { cursor: pointer; }
   position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; appearance: none; border: 0; font-size: 16px;
 }
 
-/* API key: border-only transparent input + hover Paste / Clear button */
+/* API key: borderless at rest, quiet wash on hover, crisp focus ring + Paste/Clear */
 .key {
   position: relative; flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0;
-  border-radius: 999px; border: 1px solid var(--hair); background: transparent;
+  border-radius: 999px; border: 1px solid transparent; background: transparent;
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
-.key:hover { border-color: var(--hair-2); }
+.key:not(:focus-within):hover { background: rgba(17, 17, 24, 0.045); }
 .key:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px var(--focus-ring); background: var(--card); }
 .key input {
-  width: 142px; min-width: 0; height: 28px; padding: 0 12px; border: 0; border-radius: 999px;
+  width: 72px; min-width: 0; height: 30px; padding: 0 9px; border: 0; border-radius: 999px;
   background: transparent; font: 12.5px var(--mono); color: var(--ink); letter-spacing: 0.02em; outline: none;
+  transition: width 0.16s ease, padding 0.16s ease;
 }
-.key input::placeholder { font-family: var(--sans); font-size: 12.5px; color: var(--faint); opacity: 0.8; letter-spacing: 0; }
-.key.has-key input { padding-right: 28px; }
-.key:not(.has-key):hover input, .key:not(.has-key):focus-within input { padding-right: 60px; }
+.key input::placeholder { font-family: var(--sans); font-size: 12.5px; color: var(--faint); opacity: 0.85; letter-spacing: 0; }
+.key.has-key input { width: 128px; padding-right: 28px; }
+.key:not(.has-key):hover input, .key:not(.has-key):focus-within input { width: 134px; padding-right: 60px; }
 .key-act {
   position: absolute; right: 3px; display: inline-flex; align-items: center; gap: 3px;
   height: 22px; padding: 0 7px; border: 0; border-radius: 999px;
@@ -913,6 +914,7 @@ button { cursor: pointer; }
 :root[data-theme="dark"] .hud { background: rgba(24, 24, 30, 0.84); }
 :root[data-theme="dark"] .provider:hover,
 :root[data-theme="dark"] .provider:focus-within,
+:root[data-theme="dark"] .key:not(:focus-within):hover,
 :root[data-theme="dark"] .ghost:hover,
 :root[data-theme="dark"] .status:hover:not(:empty) { background: rgba(255, 255, 255, 0.065); }
 :root[data-theme="dark"] .key-act { background: rgba(255, 255, 255, 0.09); }
