@@ -95,21 +95,21 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jevy-c"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "jevy-core",
 ]
 
 [[package]]
 name = "jevy-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "jevy-python"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "jevy-core",
  "pyo3",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "jevy-wasm"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "jevy-core",
  "js-sys",

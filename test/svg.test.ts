@@ -86,3 +86,43 @@ guard rules {
   expect(svg).toContain("→ </tspan>&quot;&quot;");
   expect(svg).toContain("→ </tspan>&quot; &quot;");
 });
+
+test("idPrefix scopes all SVG element IDs and references while preserving default IDs when omitted", () => {
+  const flow = checked(examples[0].source);
+  const extractIds = (svg: string) => [...svg.matchAll(/\bid="([^"]+)"/g)].map(m => m[1]);
+  const extractUrlRefs = (svg: string) => [...svg.matchAll(/url\(#([^)]+)\)/g)].map(m => m[1]);
+
+  const defaultSvg = renderFlowSvg(flow);
+  expect(extractIds(defaultSvg)).toEqual(["jv-t", "jv-d", "jv-grid", "jv-fade", "jv-mask", "jv-lift"]);
+  expect(defaultSvg).toContain('aria-labelledby="jv-t jv-d"');
+  expect(new Set(extractUrlRefs(defaultSvg))).toEqual(new Set(["jv-fade", "jv-grid", "jv-mask", "jv-lift"]));
+
+  const first = renderFlowSvg(flow, { idPrefix: "completion-gate" });
+  const second = renderFlowSvg(flow, { idPrefix: "mail-clerk" });
+  const firstIds = extractIds(first);
+  const secondIds = extractIds(second);
+  expect(firstIds).toEqual([
+    "completion-gate-jv-t",
+    "completion-gate-jv-d",
+    "completion-gate-jv-grid",
+    "completion-gate-jv-fade",
+    "completion-gate-jv-mask",
+    "completion-gate-jv-lift",
+  ]);
+  expect(first).toContain('aria-labelledby="completion-gate-jv-t completion-gate-jv-d"');
+  expect(new Set(extractUrlRefs(first))).toEqual(new Set([
+    "completion-gate-jv-fade",
+    "completion-gate-jv-grid",
+    "completion-gate-jv-mask",
+    "completion-gate-jv-lift",
+  ]));
+  // Zero collisions between two inline SVGs on the same page.
+  expect(firstIds.some(id => secondIds.includes(id))).toBe(false);
+  expect(first).not.toMatch(/id="jv-/);
+  expect(first).not.toMatch(/url\(#jv-/);
+
+  // Unsafe characters in idPrefix are sanitized cleanly.
+  const sanitized = renderFlowSvg(flow, { idPrefix: 'slot/1 "bad"' });
+  expect(extractIds(sanitized)[0]).toBe("slot-1--bad--jv-t");
+  expect(sanitized).toContain('aria-labelledby="slot-1--bad--jv-t slot-1--bad--jv-d"');
+});

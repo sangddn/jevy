@@ -14,6 +14,8 @@ export interface RenderOptions {
   trace?: ExecutionTrace;
   /** "wide" (default, 1200px) puts input, model, and rules side by side; "tall" (460px) stacks them for phones. */
   layout?: "wide" | "tall";
+  /** Prefix for internal SVG IDs so multiple inline diagrams on one page do not collide. */
+  idPrefix?: string;
 }
 
 const C = {
@@ -125,7 +127,7 @@ interface RectOptions { rx?: number; fill?: string; stroke?: string; sw?: number
 const rect = (x: number, y: number, w: number, h: number, o: RectOptions = {}) =>
   `<rect x="${n(x)}" y="${n(y)}" width="${n(Math.max(0, w))}" height="${n(Math.max(0, h))}" rx="${o.rx ?? 0}" fill="${o.fill ?? "none"}"` +
   (o.stroke ? ` stroke="${o.stroke}" stroke-width="${o.sw ?? 1}"` : "") + (o.dash ? ` stroke-dasharray="${o.dash}"` : "") +
-  (o.filter ? ` filter="url(#jv-${o.filter})"` : "") + (o.cls ? ` class="${o.cls}"` : "") + "/>";
+  (o.filter ? ` filter="url(#${o.filter})"` : "") + (o.cls ? ` class="${o.cls}"` : "") + "/>";
 const line = (x1: number, y1: number, x2: number, y2: number, stroke = C.hair, sw = 1) =>
   `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}" stroke="${stroke}" stroke-width="${sw}"/>`;
 const dot = (x: number, y: number, color: string) =>
@@ -370,11 +372,11 @@ interface Card { h: number; draw(box: Box): void }
 interface Anchors { state?: Box & { mid: number }; local?: Box; judges: Map<string, Box>; routes: Map<string, Box & { hot?: number }> }
 interface Sizes { code: number; tall: boolean }
 
-function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anchors: Anchors) {
+function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anchors: Anchors, id: (name: string) => string) {
   /** Draws the card surface. A dimmed card (not reached in this run) opens a group its drawer must close. */
   const cardBox = (b: Box, dim = false) => {
     if (dim) add(`<g opacity="0.5">`);
-    add(rect(b.x, b.y, b.w, b.h, { rx: RX, fill: C.card, filter: "lift" }) +
+    add(rect(b.x, b.y, b.w, b.h, { rx: RX, fill: C.card, filter: id("lift") }) +
       rect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, { rx: RX - 0.5, stroke: C.hair }));
   };
   const header = (b: Box, tag: string, meta?: string, metaFill: string = C.faint) => {
@@ -724,10 +726,12 @@ const footerHeight = (lines: number) => 40 + (lines - 1) * 18;
 export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): string {
   const view = modelOf(flow, options);
   const tall = options.layout === "tall";
+  const prefix = options.idPrefix ? options.idPrefix.replace(/[^A-Za-z0-9_-]/g, "-") : "";
+  const id = (name: string) => (prefix ? `${prefix}-jv-${name}` : `jv-${name}`);
   const parts: string[] = [];
   const add = (s: string) => { parts.push(s); };
   const anchors: Anchors = { judges: new Map(), routes: new Map() };
-  const cards = renderCards(view, { code: tall ? 13.5 : 15, tall }, add, anchors);
+  const cards = renderCards(view, { code: tall ? 13.5 : 15, tall }, add, anchors, id);
   const rules = view.groups;
   const calls = view.models;
   const called = (g: Group) => !view.traced || (g.step !== undefined && g.step.kind !== "guard" && g.step.attempted);
@@ -831,18 +835,18 @@ export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): 
   const verdict = exit?.kind === "return" ? ` Output: ${JSON.stringify(exit.output)}.` : "";
   const desc = `${flow.name} ${flow.version}: ${view.projections.length ? view.projections.map(p => p.label).join(", ") + " go to the model" : "no model input"}` +
     `${view.facts.length ? "; " + view.facts.map(f => f.name).join(", ") + " stay local" : ""}; ordered rules decide.${verdict}`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" class="jevy-flow" viewBox="0 0 ${W} ${n(H)}" width="${W}" height="${n(H)}" role="img" aria-labelledby="jv-t jv-d">
-<title id="jv-t">${esc(flow.name)}: the model reads, jevy decides</title>
-<desc id="jv-d">${esc(desc)}</desc>
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="jevy-flow" viewBox="0 0 ${W} ${n(H)}" width="${W}" height="${n(H)}" role="img" aria-labelledby="${id("t")} ${id("d")}">
+<title id="${id("t")}">${esc(flow.name)}: the model reads, jevy decides</title>
+<desc id="${id("d")}">${esc(desc)}</desc>
 <style>.jevy-flow text{font-kerning:normal;font-variant-ligatures:none;font-feature-settings:'liga' 0,'calt' 0,'tnum' 1;font-variant-numeric:tabular-nums;white-space:pre}</style>
 <defs>
-<pattern id="jv-grid" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="0.9" fill="#111118" fill-opacity="0.11"/></pattern>
-<radialGradient id="jv-fade" cx="50%" cy="48%" r="62%"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
-<mask id="jv-mask"><rect width="${W}" height="${n(H)}" fill="url(#jv-fade)"/></mask>
-<filter id="jv-lift" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0F172A" flood-opacity="0.04"/><feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#0F172A" flood-opacity="0.055"/></filter>
+<pattern id="${id("grid")}" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="0.9" fill="#111118" fill-opacity="0.11"/></pattern>
+<radialGradient id="${id("fade")}" cx="50%" cy="48%" r="62%"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="0.7" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<mask id="${id("mask")}"><rect width="${W}" height="${n(H)}" fill="url(#${id("fade")})"/></mask>
+<filter id="${id("lift")}" x="-15%" y="-15%" width="130%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-color="#0F172A" flood-opacity="0.04"/><feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#0F172A" flood-opacity="0.055"/></filter>
 </defs>
 <rect width="${W}" height="${n(H)}" fill="${C.canvas}"/>
-<rect width="${W}" height="${n(H)}" fill="url(#jv-grid)" mask="url(#jv-mask)"/>
+<rect width="${W}" height="${n(H)}" fill="url(#${id("grid")})" mask="url(#${id("mask")})"/>
 ${parts.join("\n")}
 </svg>
 `;

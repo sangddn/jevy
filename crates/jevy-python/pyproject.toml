@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "jevy"
-version = "0.3.0"
+version = "0.3.1"
 description = "Statically checked decision flows: explicit rules paired with system-1 decision models."
 readme = { text = "Python bindings for jevy-core, the sans-IO core of the jevy decision-flow language. See https://github.com/sangddn/jevy and https://sangbox.com/jevy.", content-type = "text/plain" }
 license = { text = "MIT" }

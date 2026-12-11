@@ -192,3 +192,43 @@ test("estimate-only model does not bind a request and runtime binding respects D
   await run(simple.replace("judge choose {", 'judge choose { model: "gpt-6-luna"'), "runtime-model");
   expect(adapter.calls.map(call => call.model)).toEqual(["mock", "runtime-model", "typesafe/jev-1.14", "gpt-6-luna"]);
 });
+
+test("runtime falls back to Date.now() when globalThis.performance is unavailable", async () => {
+  const source = `${header}
+input { flag: boolean  x: string }
+output { value: string }
+start -> gate
+guard gate {
+  when input.flag -> return { value: "fast" }
+  else -> choose
+}
+judge choose {
+  state: [input.x]
+  result: choice { ask: "Pick a lane." options { left: "Left" right: "Right" } }
+  on error -> return { value: "error" }
+  match result {
+    left -> return { value: "left" }
+    right -> return { value: "right" }
+  }
+}`;
+  const compiled = compileFlow(source);
+  if (!compiled.ok) throw new Error("Expected a compiled flow");
+  const original = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  for (const stub of [undefined, {}]) {
+    Object.defineProperty(globalThis, "performance", { value: stub, configurable: true, writable: true });
+    try {
+      const { output, trace } = await runFlow(compiled.flow, { flag: false, x: "hello" }, {
+        adapter: mockAdapter({ judge: { choose: { result: choice("left") } } }),
+      });
+      expect(output).toEqual({ value: "left" });
+      expect(Number.isFinite(trace.totalLatencyMs) && trace.totalLatencyMs >= 0).toBe(true);
+      const guardStep = trace.steps[0];
+      const judgeStep = trace.steps[1];
+      expect(guardStep.kind === "guard" && Number.isFinite(guardStep.latencyMs) && guardStep.latencyMs >= 0).toBe(true);
+      expect(judgeStep.kind === "judge" && Number.isFinite(judgeStep.latencyMs) && judgeStep.latencyMs >= 0).toBe(true);
+    } finally {
+      if (original) Object.defineProperty(globalThis, "performance", original);
+      else delete (globalThis as Record<string, unknown>).performance;
+    }
+  }
+});

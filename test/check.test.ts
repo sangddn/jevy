@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { checkFlow } from "../src/index.js";
-import { examples, header, simple } from "./support.js";
+import { checkFlow, isCompatibleOverride, isSubtype, type Type } from "../src/index.js";
+import { checked, examples, header, simple } from "./support.js";
 
 const tiny = `${header}
 input { x: string }
@@ -285,4 +285,98 @@ test("judgment labels stay in the route and cannot escape into failure or downst
     + 'leaf downstream { return { value: result } }';
   expect(checkFlow(invalidError).diagnostics).toMatchObject([{ code: "JY201" }]);
   expect(checkFlow(invalidDownstream).diagnostics).toMatchObject([{ code: "JY201" }]);
+});
+
+test("isSubtype and Type are exported from the public entrypoint", () => {
+  const passLit: Type = { kind: "literal", value: "pass" };
+  const holdLit: Type = { kind: "literal", value: "hold" };
+  const gateUnion: Type = { kind: "union", members: [passLit, holdLit] };
+  const str: Type = { kind: "string" };
+  expect(isSubtype(passLit, gateUnion)).toBe(true);
+  expect(isSubtype(gateUnion, str)).toBe(true);
+  expect(isSubtype(str, gateUnion)).toBe(false);
+});
+
+test("isCompatibleOverride enforces top-level input contravariance and strict output covariance", () => {
+  const flow = (inputBody: string, outputDecl: string, returnExpr: string) => checked(`${header}
+input { ${inputBody} }
+output: ${outputDecl}
+start -> done
+leaf done { return ${returnExpr} }
+`);
+  const base = flow(
+    'title: string  mode: "fast" | "full"  note: string?  limit: number = 10  meta: { a: string, b: number }',
+    '{ decision: "pass" | "hold", reason: string }',
+    '{ decision: "pass", reason: "ok" }',
+  );
+
+  // Exact match
+  expect(isCompatibleOverride(base, base)).toBe(true);
+  // Drops unused top-level fields (width-contravariance)
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string', '{ decision: "pass" | "hold", reason: string }', '{ decision: "hold", reason: "no" }'),
+  )).toBe(true);
+  // Adds optional or defaulted top-level fields
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string  extraOpt: string?  extraDef: number = 3', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(true);
+  // Widens an existing input field type
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string?  mode: string', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(true);
+  // Changes a default or makes a defaulted field nullable
+  expect(isCompatibleOverride(
+    base,
+    flow('limit: number = 25', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(true);
+  expect(isCompatibleOverride(
+    base,
+    flow('limit: number?', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(true);
+  // Narrows output covariantly
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string', '{ decision: "hold", reason: "fixed" }', '{ decision: "hold", reason: "fixed" }'),
+  )).toBe(true);
+
+  // Rejects new required top-level input field
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string  extraReq: string', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(false);
+  // Rejects narrowed input field type (non-nullable replacing nullable, or literal replacing string)
+  expect(isCompatibleOverride(
+    base,
+    flow('note: string', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(false);
+  expect(isCompatibleOverride(
+    base,
+    flow('title: "only"', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(false);
+  // Rejects dropping default on a defaulted top-level input field
+  expect(isCompatibleOverride(
+    base,
+    flow('limit: number', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(false);
+  // Rejects mismatched nested input record (exact matching for nested records)
+  expect(isCompatibleOverride(
+    base,
+    flow('meta: { a: string }', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(false);
+  expect(isCompatibleOverride(
+    base,
+    flow('meta: { a: string, b: number }', '{ decision: "pass" | "hold", reason: string }', '{ decision: "pass", reason: "ok" }'),
+  )).toBe(true);
+  // Rejects widened output union or extra output record field
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string', '{ decision: "pass" | "hold" | "skip", reason: string }', '{ decision: "skip", reason: "x" }'),
+  )).toBe(false);
+  expect(isCompatibleOverride(
+    base,
+    flow('title: string', '{ decision: "pass" | "hold", reason: string, extra: boolean }', '{ decision: "pass", reason: "ok", extra: true }'),
+  )).toBe(false);
 });

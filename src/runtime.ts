@@ -149,6 +149,9 @@ export function addCost(a: number | null, b: number | null): number | null {
   return a === null || b === null ? null : a + b;
 }
 
+const nowMs = (): number =>
+  typeof globalThis.performance?.now === "function" ? globalThis.performance.now() : Date.now();
+
 /** The interpreter knows nothing about async I/O or memo storage. Both live and
  * offline execution supply the same observations at this boundary. */
 type ExecutionOptions = Omit<RunOptions, "adapter" | "escalation"> & {
@@ -167,11 +170,11 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
     const node = flow.nodes[nodeId];
     let selected: Selection;
     if (node.kind === "guard") {
-      const started = performance.now();
+      const started = nowMs();
       const arm = armSelection(node.arms, scope);
       selected = arm;
       receipt.steps.push({ kind: node.kind, nodeId, matchedArm: arm.index, rules: selectedRules(arm), next: nextId(nodeId, arm),
-        latencyMs: performance.now() - started });
+        latencyMs: nowMs() - started });
     } else if (node.kind === "leaf") {
       selected = { branch: "return", target: node.target, scope };
     } else {
@@ -337,12 +340,12 @@ export function recordedResult(step: ModelStep): CallResult {
 }
 
 async function liveResult(call: Call, options: RunOptions, hashes: Hashes): Promise<CallResult> {
-  const started = performance.now();
+  const started = nowMs();
   let usage: JudgmentUsage | undefined;
   let responseModel: string | null = null, responseId: string | null = null, provider = call.provider ?? null;
   let attempted = false;
   const metrics = () => ({ ...hashes, responseModel, responseId, provider, usage,
-    latencyMs: performance.now() - started, costUsd: attempted ? usage?.cost ?? null : 0,
+    latencyMs: nowMs() - started, costUsd: attempted ? usage?.cost ?? null : 0,
     inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null, replayed: false, attempted });
   const recordMetadata = (response: { model?: string; id?: string; provider: string; usage?: JudgmentUsage }) => {
     usage = response.usage;
@@ -390,7 +393,7 @@ function flowHash(flow: CompiledFlow): Promise<string> {
 }
 
 export async function drive<T>(flow: CompiledFlow, input: unknown, options: RunOptions, memo?: Memo): Promise<JevyResult<T>> {
-  const start = performance.now();
+  const start = nowMs();
   const startedAt = new Date().toISOString();
   const iterator = execute(flow, input, {
     ...options, model: options.model ?? options.adapter.defaultModel,
@@ -413,7 +416,7 @@ export async function drive<T>(flow: CompiledFlow, input: unknown, options: RunO
   const hash = await flowHash(flow);
   return { output: output as T, trace: { ...receipt,
     flowName: flow.name, flowVersion: flow.version, flowHash: hash, startedAt,
-    totalLatencyMs: performance.now() - start } };
+    totalLatencyMs: nowMs() - start } };
 }
 
 export function runFlow<T = unknown>(flow: CompiledFlow, input: unknown, options: RunOptions): Promise<JevyResult<T>> {

@@ -5,7 +5,7 @@ import { SyntaxDiagnostic, type Diagnostic, type Span } from "./diagnostics.js";
 import { infer, narrowed, stateShape, visitExpr, type QuestionType, type Scope } from "./expr.js";
 import { parseFlow } from "./parser.js";
 import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate, type PricingRate, type PricingTable } from "./pricing.js";
-import { BOOLEAN, NUMBER, containsMedia, emitSchema, escalationWire, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type StateShape, type Type } from "./types.js";
+import { BOOLEAN, NUMBER, containsMedia, emitSchema, escalationWire, hasNull, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type ResolvedField, type StateShape, type Type } from "./types.js";
 
 export interface StaticAnalysis {
   maxJudgeCalls: number;
@@ -416,4 +416,22 @@ export function compileFlow(source: string, policy?: CompilePolicy):
   { ok: true; flow: CompiledFlow; warnings: Diagnostic[] } | { ok: false; diagnostics: Diagnostic[] } {
   const { diagnostics, flow } = compile(source, policy);
   return flow ? { ok: true, flow, warnings: diagnostics } : { ok: false, diagnostics };
+}
+
+/** Whether `candidate` can safely replace `codeDefault` for callers built against `codeDefault`.
+ * Top-level inputs are width-contravariant (extra caller fields are ignored at runtime, and new
+ * candidate fields are allowed when optional or defaulted); nested records and outputs use strict
+ * subtyping (`isSubtype(..., false)`). */
+export function isCompatibleOverride(codeDefault: CompiledFlow, candidate: CompiledFlow): boolean {
+  if (!isSubtype(candidate.output, codeDefault.output, false)) return false;
+  if (codeDefault.input.kind !== "record" || candidate.input.kind !== "record") {
+    return isSubtype(codeDefault.input, candidate.input, false);
+  }
+  const canOmit = (field: ResolvedField) => field.default !== undefined || hasNull(field.type);
+  const defaultsByName = new Map(codeDefault.input.fields.map(field => [field.name, field]));
+  return candidate.input.fields.every(field => {
+    const base = defaultsByName.get(field.name);
+    if (!base) return canOmit(field);
+    return isSubtype(base.type, field.type, false) && (!canOmit(base) || canOmit(field));
+  });
 }

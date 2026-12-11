@@ -1,8 +1,10 @@
 export { JEVY_META } from "./meta.js";
 export { parseFlow } from "./parser.js";
 export type { Program } from "./ast.js";
-export { checkFlow, compileFlow } from "./check.js";
+export { checkFlow, compileFlow, isCompatibleOverride } from "./check.js";
 export type { CompilePolicy, CompiledFlow, CompiledNode, CompiledQuestion, StaticAnalysis } from "./check.js";
+export { isSubtype } from "./types.js";
+export type { ResolvedField, Type } from "./types.js";
 export { formatDiagnostic, SyntaxDiagnostic } from "./diagnostics.js";
 export type { Diagnostic, Span } from "./diagnostics.js";
 export { FlowCompileError, FlowInputError, FlowExecutionError, jevy, runFlow } from "./runtime.js";
