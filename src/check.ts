@@ -1,13 +1,15 @@
-import { RESERVED, type Arm, type Entry, type Named, type Program, type Question, type RawNode, type Target } from "./ast.js";
+import { RESERVED, type Arm, type Expr, type Entry, type Named, type Program, type Question, type RawNode, type Target } from "./ast.js";
 import { PORTABLE_QUESTION_KEY, type JudgmentQuestion } from "./adapters/types.js";
 import { deepFreeze, tokenEstimate } from "./data.js";
 import { SyntaxDiagnostic, type Diagnostic, type Span } from "./diagnostics.js";
-import { infer, narrowed, stateShape, visitExpr, type QuestionType, type Scope } from "./expr.js";
+import { infer, outcomes, pathOf, intersect, type Facts, stateShape, visitExpr, type QuestionType, type Scope } from "./expr.js";
 import { parseFlow } from "./parser.js";
 import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate, type PricingRate, type PricingTable } from "./pricing.js";
 import { BOOLEAN, NUMBER, containsMedia, emitSchema, escalationWire, hasNull, isSubtype, literalType, nullable, stripNulls, typeResolver, union, uniqueNames, type ResolvedField, type StateShape, type Type } from "./types.js";
 
 export interface StaticAnalysis {
+  /** Conservative predicate visits per traversal. Absent on flows without scans. */
+  maxPredicateVisits?: number;
   maxJudgeCalls: number;
   maxEscalateCalls: number;
   maxTotalCalls: number;
@@ -22,9 +24,10 @@ export interface StaticAnalysis {
 export interface CompilePolicy {
   requireZeroRetention?: boolean;
   maxCalls?: number;
+  maxScanItems?: number;
   maxCostUsd?: number;
   pricing?: PricingTable;
-  /** Estimate unbound judgment nodes with this model. Does not bind requests at runtime. */
+  /** Estimate unbound judgment nodes with this model. Binds requests when a USD cap is set. */
   model?: string;
   /** Estimate unbound escalation nodes with this model. */
   escalationModel?: string;
@@ -64,6 +67,10 @@ export interface CompiledFlow {
   readonly input: Type;
   readonly output: Type;
   readonly dataCollection: "allow" | "deny";
+  /** Fallback routes priced by a USD-capped compilation. DSL pins still take precedence. */
+  readonly pricedModels?: { judge: string; escalate: string };
+  readonly bindings?: Entry<Expr>[];
+  readonly scans?: { paths: string[]; maxItems: number };
   readonly maxStateTokens: number;
   readonly staticAnalysis: StaticAnalysis;
 }
@@ -89,6 +96,11 @@ export function branchTargets(node: RawNode | CompiledNode): { edge: string; tar
     ...(node.then ? [{ edge: "then", target: node.then }] : []),
     { edge: "on error", target: node.error },
   ];
+  if (node.routing.kind === "route" && node.routing.uncertainAfter !== undefined && node.uncertain) {
+    const ordered = edges(node.routing.arms);
+    ordered.splice(node.routing.uncertainAfter, 0, { edge: "on uncertain", target: node.uncertain });
+    return [...(node.error ? [{ edge: "on error", target: node.error }] : []), ...ordered];
+  }
   return [
     ...(node.uncertain ? [{ edge: "on uncertain", target: node.uncertain }] : []),
     ...(node.error ? [{ edge: "on error", target: node.error }] : []),
@@ -96,6 +108,32 @@ export function branchTargets(node: RawNode | CompiledNode): { edge: string; tar
       ? node.routing.branches.map(({ name, value }) => ({ edge: name, target: value }))
       : edges(node.routing.arms)),
   ];
+}
+
+// Forward pass over individual edges. Two arms can jump to the same node.
+// Keep source order for diagnostics and reverse order for budgeting.
+function entryFacts(nodes: Map<string, RawNode>, order: string[], roots: Set<string>) {
+  const entries = new Map<string, Facts>();
+  for (const name of order.slice().reverse()) {
+    const node = nodes.get(name)!;
+    const entry = entries.get(name) ?? new Set<string>();
+    const arms = node.kind === "guard" ? node.arms
+      : node.kind === "judge" && node.routing.kind === "route" ? node.routing.arms : [];
+    const exits = new Map<Target, Facts>();
+    let remaining = entry;
+    for (const { test, target } of arms) {
+      const [taken, next] = test ? outcomes(test, remaining) : [remaining, remaining];
+      exits.set(target, taken);
+      remaining = next;
+    }
+    for (const { target } of branchTargets(node)) {
+      if (target.kind !== "goto") continue;
+      const facts = new Set([...(exits.get(target) ?? entry)].filter(path => roots.has(path.split(".")[0])));
+      const prior = entries.get(target.name);
+      entries.set(target.name, prior ? intersect(prior, facts) : facts);
+    }
+  }
+  return entries;
 }
 
 function inspect(program: Program, policy: CompilePolicy) {
@@ -126,6 +164,10 @@ function inspect(program: Program, policy: CompilePolicy) {
 
   positive(property(header, "max_state_tokens"), true);
   positive(property(header, "max_calls"), true);
+  positive(property(header, "max_scan_items"), true);
+  if (policy.maxScanItems !== undefined && (!Number.isSafeInteger(policy.maxScanItems) || policy.maxScanItems <= 0))
+    report("JY008", "maxScanItems must be a positive safe integer", program.span);
+  const maxItems = Math.min((property(header, "max_scan_items")?.value as number) ?? Infinity, policy.maxScanItems ?? Infinity);
   positive(property(header, "max_cost_usd"), false);
   if (policy.requireZeroRetention && dataCollection === "allow") {
     report("JY302", "Host policy requires data_collection: deny", property(header, "data_collection")!.span);
@@ -185,7 +227,15 @@ function inspect(program: Program, policy: CompilePolicy) {
   const { resolve, record } = typeResolver(program.types, report);
   const input = record(program.input), output = resolve(program.output);
   if (containsMedia(output)) report("JY204", "Output cannot contain media types", program.output.span);
-  const inputScope: Scope = { input };
+  const bindings = new Map<string, Type>();
+  const selectors = program.bindings ?? [];
+  uniqueNames(selectors, report);
+  for (const binding of selectors) {
+    if (binding.value.kind === "scan" && binding.name === binding.value.variable.name)
+      report("JY201", "Row variable shadows its binding", binding.value.variable.span);
+    bindings.set(binding.name, infer(binding.value, { input }, report));
+  }
+  const inputScope: Scope = { input, bindings };
   function checkTargetType(target: Target, scope: Scope, known?: ReadonlySet<string>) {
     if (target.kind === "goto") return;
     const type = infer(target.expr, scope, report, known);
@@ -196,20 +246,22 @@ function inspect(program: Program, policy: CompilePolicy) {
     }
   }
 
-  function checkArms(arms: Arm[], scope: Scope) {
+  function checkArms(arms: Arm[], scope: Scope, remaining: Facts) {
     let dead = false;
     for (const arm of arms) {
       if (dead) report("JY107", "Arm follows an unconditional when true", arm.span);
       if (!arm.test) {
-        checkTargetType(arm.target, scope);
+        checkTargetType(arm.target, scope, remaining);
         continue;
       }
-      const type = infer(arm.test, scope, report);
+      const type = infer(arm.test, scope, report, remaining);
       if (!isSubtype(type, BOOLEAN)) {
         const optional = isSubtype(stripNulls(type), BOOLEAN);
         report(optional ? "JY203" : "JY202", "when requires a non-null boolean", arm.test.span);
       }
-      checkTargetType(arm.target, scope, narrowed(arm.test, true, new Set()));
+      const [taken, next] = outcomes(arm.test, remaining);
+      checkTargetType(arm.target, scope, taken);
+      remaining = next;
       dead ||= arm.test.kind === "literal" && arm.test.value === true;
     }
   }
@@ -228,22 +280,24 @@ function inspect(program: Program, policy: CompilePolicy) {
       report("JY501", "Prompt strings are literal and never interpolate", entry.span);
   }
 
+  const entries = entryFacts(nodeMap, order, new Set(["input", ...bindings.keys()]));
   const compiled: [string, CompiledNode][] = [];
   for (const node of nodes) {
+    const known = entries.get(node.name) ?? new Set<string>();
     if (RESERVED.has(node.name)) report("JY006", `Reserved node name "${node.name}"`, node.span);
 
-    if (node.kind === "leaf") checkTargetType(node.target, inputScope);
-    if (node.kind === "guard") checkArms(node.arms, inputScope);
+    if (node.kind === "leaf") checkTargetType(node.target, inputScope, known);
+    if (node.kind === "guard") checkArms(node.arms, inputScope, known);
     if (node.kind === "leaf" || node.kind === "guard") {
       compiled.push([node.name, node]);
       continue;
     }
 
     uniqueNames(node.state, report, "JY009");
-    const stateTypes = node.state.map(item => infer(item.value, inputScope, report));
+    const stateTypes = node.state.map(item => infer(item.value, inputScope, report, known));
     // Only flows that project media carry state types, so other compiled flows (and their hashes) are unchanged.
     const media = stateTypes.some(containsMedia)
-      ? { stateTypes: node.state.map((item, i) => stateShape(item.value, stateTypes[i], inputScope)) } : {};
+      ? { stateTypes: node.state.map((item, i) => stateShape(item.value, stateTypes[i], inputScope, known)) } : {};
 
     if (node.kind === "escalate") {
       lintPrompt(node.ask);
@@ -259,8 +313,8 @@ function inspect(program: Program, policy: CompilePolicy) {
       const then: Target = node.then ?? {
         kind: "return", span: node.span, expr: { kind: "name", name: "answer", span: node.span },
       };
-      if (node.then || !node.returns) checkTargetType(then, { input, answer });
-      checkTargetType(node.error, inputScope);
+      if (node.then || !node.returns) checkTargetType(then, { ...inputScope, answer }, known);
+      checkTargetType(node.error, inputScope, known);
       const schema = diagnostics.some(d => d.severity === "error") ? {} : emitSchema(escalationWire(answer));
       compiled.push([node.name, { ...node, ...media, model: selected, answer, schema, then,
         maxOutputTokens: node.maxOutputTokens?.value ?? 256 }]);
@@ -271,6 +325,8 @@ function inspect(program: Program, policy: CompilePolicy) {
       node.model?.span ?? property(header, "model")?.span ?? node.span);
     uniqueNames(node.questions, report);
     checkThresholds(node.opts);
+    if (node.routing.kind === "route" && node.routing.uncertainAfter !== undefined && !node.error)
+      report("JY106", "An ordered on uncertain requires on error", node.span);
     const qTypes = new Map<string, QuestionType>();
     const questions: CompiledQuestion[] = [];
     const readsConfidence = new Set<string>();
@@ -282,6 +338,7 @@ function inspect(program: Program, policy: CompilePolicy) {
     }
 
     for (const q of node.questions) {
+      if (bindings.has(q.name)) report("JY201", "Question shadows a binding", q.span);
       if (RESERVED.has(q.name)) report("JY006", `Reserved question name "${q.name}"`, q.span);
       if (!PORTABLE_QUESTION_KEY.test(q.name))
         report("JY010", "Question names must match [A-Za-z0-9_-]{1,64}", q.span);
@@ -333,10 +390,10 @@ function inspect(program: Program, policy: CompilePolicy) {
         default: def?.value as CompiledQuestion["default"], span: q.span });
     }
 
-    const scope: Scope = { input, questions: qTypes };
-    if (node.error) checkTargetType(node.error, inputScope);
-    if (node.uncertain) checkTargetType(node.uncertain, inputScope);
-    if (node.routing.kind === "route") checkArms(node.routing.arms, scope);
+    const scope: Scope = { ...inputScope, questions: qTypes };
+    if (node.error) checkTargetType(node.error, inputScope, known);
+    if (node.uncertain) checkTargetType(node.uncertain, inputScope, known);
+    if (node.routing.kind === "route") checkArms(node.routing.arms, scope, known);
     else {
       const { question, branches } = node.routing;
       const q = node.questions.find(item => item.name === question.name);
@@ -350,25 +407,48 @@ function inspect(program: Program, policy: CompilePolicy) {
         }
         if (options.size) report("JY103", "Missing match options: " + [...options].join(", "), question.span);
       }
-      for (const item of branches) checkTargetType(item.value, scope);
+      for (const item of branches) checkTargetType(item.value, scope, known);
     }
     compiled.push([node.name, { ...node, ...media, model: node.model?.value ?? model, questions }]);
   }
 
   if (diagnostics.some(d => d.severity === "error")) return { diagnostics, flow: null };
   const compiledNodes = Object.fromEntries(compiled);
+  // Count every syntactic site at a node, even when short-circuiting can skip it.
+  const paths = new Set<string>();
+  function scans(expr: Expr): number {
+    let count = 0;
+    visitExpr(expr, e => {
+      if (e.kind !== "scan") return;
+      paths.add(pathOf(e.source)!.slice("input.".length));
+      count++;
+    });
+    return count;
+  }
+  for (const binding of selectors) scans(binding.value);
   const best = new Map<string, number[]>();
   for (const name of order) {
     const node = compiledNodes[name];
     const bound = nodeBound(node, maxStateTokens, estimates.get(name));
-    const children = [0, 0, 0, 0, 0];
+    let sites = 0;
+    if (node.kind === "judge" || node.kind === "escalate")
+      for (const item of node.state) sites += scans(item.value);
+    const arms = node.kind === "guard" ? node.arms :
+      node.kind === "judge" && node.routing.kind === "route" ? node.routing.arms : [];
+    for (const arm of arms) if (arm.test) sites += scans(arm.test);
+    for (const { target } of branchTargets(node)) if (target.kind === "return") sites += scans(target.expr);
+    bound.push(sites);
+    const children = bound.map(() => 0);
     for (const next of edges.get(name)!) {
       best.get(next.name)!.forEach((value, i) => { children[i] = Math.max(children[i], value); });
     }
     best.set(name, bound.map((value, i) => value + children[i]));
   }
 
-  const [maxJudgeCalls, maxEscalateCalls, maxTotalCalls, worstCaseCostUsd, worstCaseLatencyMs] = best.get(start.name)!;
+  const [maxJudgeCalls, maxEscalateCalls, maxTotalCalls, worstCaseCostUsd, worstCaseLatencyMs, sites] = best.get(start.name)!;
+  const visits = (sites + selectors.length) * maxItems;
+  if (paths.size && !Number.isSafeInteger(visits))
+    report("JY405", "Scans require max_scan_items or maxScanItems with a safe total visit bound", program.span);
   const callCap = Math.min(maxCalls ?? Infinity, policy.maxCalls ?? Infinity);
   const costCap = Math.min(maxCostUsd ?? Infinity, policy.maxCostUsd ?? Infinity);
   if (maxTotalCalls > callCap)
@@ -376,10 +456,15 @@ function inspect(program: Program, policy: CompilePolicy) {
   if (worstCaseCostUsd > costCap)
     report("JY402", `Estimated cost of the worst path is $${worstCaseCostUsd.toPrecision(8)}, budget is $${costCap}`, property(header, "max_cost_usd")?.span ?? program.span);
 
-  const staticAnalysis = { maxJudgeCalls, maxEscalateCalls, maxTotalCalls, worstCaseCostUsd, worstCaseLatencyMs,
+  const staticAnalysis = { ...(paths.size ? { maxPredicateVisits: visits } : {}), maxJudgeCalls, maxEscalateCalls, maxTotalCalls, worstCaseCostUsd, worstCaseLatencyMs,
     estimateModels: [...estimateModels], nodeCount: nodes.length };
   const flow: CompiledFlow = { name: program.name, version: program.version, start: start.name,
-    nodes: compiledNodes, input, output, dataCollection, maxStateTokens, staticAnalysis };
+    nodes: compiledNodes, input, output, dataCollection, maxStateTokens, staticAnalysis,
+    ...(maxCostUsd !== undefined || policy.maxCostUsd !== undefined ? {
+      pricedModels: { judge: policy.model ?? DEFAULT_OPENROUTER_MODEL, escalate: policy.escalationModel ?? DEFAULT_CHAT_MODEL },
+    } : {}),
+    ...(paths.size ? { scans: { paths: [...paths], maxItems } } : {}),
+    ...(selectors.length ? { bindings: selectors } : {}) };
   return { diagnostics, flow: diagnostics.some(d => d.severity === "error") ? null : deepFreeze(flow) };
 }
 

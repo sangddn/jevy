@@ -1,0 +1,17 @@
+{
+  "description": "Join uses facts from every predecessor",
+  "source": "flow Facts 1.0.0 {}\ninput { item: { value: string }?, flag: boolean }\noutput: string\nstart -> split\nleaf end { return input.item.value }\nguard split { when input.flag -> left else -> right }\nguard left { when input.item != null -> end else -> return \"none\" }\nguard right { when null == input.item -> return \"none\" else -> end }",
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 0,
+      "worstCaseCostUsd": 0,
+      "worstCaseLatencyMs": 3,
+      "estimateModels": [],
+      "nodeCount": 4
+    }
+  }
+}

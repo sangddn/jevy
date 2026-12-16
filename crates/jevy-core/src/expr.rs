@@ -71,6 +71,10 @@ pub fn visit_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr) -> bool) {
         ExprKind::Field { base, .. } => visit_expr(base, visit),
         ExprKind::Array(items) => items.iter().for_each(|item| visit_expr(item, visit)),
         ExprKind::Record(fields) => fields.iter().for_each(|f| visit_expr(&f.value, visit)),
+        ExprKind::Scan { source, predicate, .. } => {
+            visit_expr(source, visit);
+            visit_expr(predicate, visit);
+        }
         ExprKind::Call { args, .. } => args.iter().for_each(|arg| visit_expr(arg, visit)),
         ExprKind::Not(operand) => visit_expr(operand, visit),
         ExprKind::Binary { left, right, .. } => {
@@ -79,6 +83,10 @@ pub fn visit_expr(expr: &Expr, visit: &mut dyn FnMut(&Expr) -> bool) {
         }
         ExprKind::Literal(_) | ExprKind::Name(_) => {}
     }
+}
+
+fn is_null(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Literal(Scalar::Null))
 }
 
 pub fn path_of(expr: &Expr) -> Option<String> {
@@ -91,31 +99,42 @@ pub fn path_of(expr: &Expr) -> Option<String> {
 
 pub type Known = HashSet<String>;
 
-pub fn narrowed(test: &Expr, truth: bool, known: &Known) -> Known {
-    let ExprKind::Binary { op, left, right } = &test.kind else { return known.clone() };
-    if op == "and" && truth {
-        let after_left = narrowed(left, truth, known);
-        return narrowed(right, truth, &after_left);
+/// Facts on the true and false exits. Compute both together so short-circuit
+/// alternatives are joined locally instead of enumerating every path.
+pub fn outcomes(test: &Expr, known: &Known) -> (Known, Known) {
+    if let ExprKind::Not(inner) = &test.kind {
+        let (yes, no) = outcomes(inner, known);
+        return (no, yes);
     }
-    if op != if truth { "!=" } else { "==" } {
-        return known.clone();
-    }
-    let is_null = |e: &Expr| matches!(e.kind, ExprKind::Literal(Scalar::Null));
-    let path = if is_null(left) {
-        path_of(right)
-    } else if is_null(right) {
-        path_of(left)
-    } else {
-        None
-    };
-    match path {
-        Some(path) => {
-            let mut next = known.clone();
-            next.insert(path);
-            next
+    if let ExprKind::Binary { op, left, right } = &test.kind {
+        if op == "and" || op == "or" {
+            let (yes, no) = outcomes(left, known);
+            if op == "and" {
+                let (ry, rn) = outcomes(right, &yes);
+                return (ry, &no & &rn);
+            }
+            let (ry, rn) = outcomes(right, &no);
+            return (&yes & &ry, rn);
         }
-        None => known.clone(),
+        let path = if is_null(left) {
+            path_of(right)
+        } else if is_null(right) {
+            path_of(left)
+        } else {
+            None
+        };
+        if let Some(path) = path {
+            let mut present = known.clone();
+            present.insert(path);
+            if op == "!=" {
+                return (present, known.clone());
+            }
+            if op == "==" {
+                return (known.clone(), present);
+            }
+        }
     }
+    (known.clone(), known.clone())
 }
 
 #[derive(Clone, Debug)]
@@ -125,7 +144,10 @@ pub struct QuestionType {
     pub levels: Option<usize>,
 }
 
+#[derive(Clone)]
 pub struct Scope<'a> {
+    pub bindings: Option<&'a IndexMap<Ty>>,
+    pub row: Option<(&'a str, Ty)>,
     pub input: Ty,
     pub answer: Option<Ty>,
     pub questions: Option<&'a IndexMap<QuestionType>>,
@@ -210,13 +232,13 @@ fn valid_domain_list(expr: &Expr, item: &Ty, scope: &Scope) -> bool {
 /// The media shape of a state expression whose static type is `ty`. Array/record literals and `??`
 /// keep each branch's own shape instead of the joined union, so `[input.voice, input.scan]` and
 /// `input.photo ?? input.invoice` preserve their selected media kind.
-pub fn state_shape(expr: &Expr, ty: Ty, scope: &Scope) -> StateShape {
+pub fn state_shape(expr: &Expr, ty: Ty, scope: &Scope, known: &Known) -> StateShape {
     if !contains_media(&ty) {
         return StateShape::Type(ty);
     }
     let shape = |item: &Expr| {
         let mut quiet = Reporter { diagnostics: Vec::new() };
-        state_shape(item, infer(item, scope, &mut quiet, &Known::new()), scope)
+        state_shape(item, infer(item, scope, &mut quiet, known), scope, known)
     };
     match &expr.kind {
         ExprKind::Array(items) => StateShape::Tuple(items.iter().map(shape).collect()),
@@ -269,6 +291,10 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
         ExprKind::Name(name) => {
             let ty = if name == "answer" {
                 scope.answer.clone()
+            } else if let Some((_, ty)) = scope.row.as_ref().filter(|(n, _)| *n == name) {
+                Some(ty.clone())
+            } else if let Some(ty) = scope.bindings.and_then(|b| b.get(name)) {
+                Some(ty.clone())
             } else {
                 scope.questions.and_then(|q| q.get(name)).map(|q| q.label.clone())
             };
@@ -321,7 +347,35 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
             need(reporter, &ty, &boolean(), operand);
             boolean()
         }
+        ExprKind::Scan { first, source, variable, predicate } => {
+            if scope.row.is_some() {
+                return here(reporter, "JY202", "Collection predicates cannot nest");
+            }
+            let list = infer(source, scope, reporter, known);
+            if has_null(&list) {
+                return here(reporter, "JY203", "Narrow the optional array before scanning it");
+            }
+            if !members(&list).iter().all(|m| matches!(**m, Type::Array(_))) {
+                return here(reporter, "JY202", "Collection predicates require an array");
+            }
+            let name = &variable.name;
+            if scope.questions.is_some_and(|q| q.contains_key(name)) || scope.bindings.is_some_and(|b| b.contains_key(name)) {
+                return here(reporter, "JY201", "Row variable shadows an existing name");
+            }
+            let item = array_item(&list);
+            let local = Scope { row: Some((name, item.clone())), ..scope.clone() };
+            let ty = infer(predicate, &local, reporter, known);
+            need(reporter, &ty, &boolean(), predicate);
+            if *first {
+                nullable(item)
+            } else {
+                boolean()
+            }
+        }
         ExprKind::Call { name, args } => {
+            if scope.row.is_some() && name == "any_in" {
+                return here(reporter, "JY202", "Collection predicates cannot scan other arrays");
+            }
             let types: Vec<Ty> = args.iter().map(|arg| infer(arg, scope, reporter, known)).collect();
             let arity = if name == "lower" || name == "len" { 1 } else { 2 };
             if types.len() != arity {
@@ -378,8 +432,8 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
         ExprKind::Binary { op, left, right } => {
             let a = infer(left, scope, reporter, known);
             let facts = match op.as_str() {
-                "and" => narrowed(left, true, known),
-                "or" => narrowed(left, false, known),
+                "and" => outcomes(left, known).0,
+                "or" => outcomes(left, known).1,
                 _ => known.clone(),
             };
             let b = infer(right, scope, reporter, &facts);
@@ -399,7 +453,6 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                 return invalid();
             }
             if contains_media(&a) || contains_media(&b) {
-                let is_null = |e: &Expr| matches!(e.kind, ExprKind::Literal(Scalar::Null));
                 let eq = op == "==" || op == "!=";
                 if !eq || !(is_null(left) || is_null(right)) {
                     let message = if eq {
@@ -410,6 +463,16 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                         "Media values cannot be ordered"
                     };
                     return here(reporter, "JY202", message);
+                }
+            }
+            if scope.row.is_some() {
+                let deep = |ty: &Ty| members(ty).iter().any(|m| matches!(**m, Type::Array(_) | Type::Record(_)));
+                if op == "in" || op == "not in" {
+                    if !matches!(right.kind, ExprKind::Array(_)) || deep(&a) {
+                        return here(reporter, "JY202", "Row membership requires a scalar and a literal list");
+                    }
+                } else if (deep(&a) || deep(&b)) && !matches!(*a, Type::Null) && !matches!(*b, Type::Null) {
+                    return here(reporter, "JY202", "Row comparisons require scalar values");
                 }
             }
             if op == "in" || op == "not in" {
@@ -463,48 +526,95 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
 // ---------------------------------------------------------------------------------------------
 // Evaluation
 
+#[derive(Clone, Copy)]
 pub struct EvalScope<'a> {
+    pub bindings: Option<&'a Map<String, Value>>,
+    pub row: Option<(&'a str, &'a Value)>,
     pub input: &'a Value,
     pub answer: Option<&'a Value>,
     /// Traced answers by question name, as JSON records (`label`, `p`, `confident`, ...).
     pub questions: Option<&'a Map<String, Value>>,
 }
 
+// Borrow the path up to the requested field. In a scan, copying the input or
+// the entire current record for each scalar comparison would be quadratic.
+fn path_value<'a>(expr: &Expr, scope: &EvalScope<'a>) -> Option<&'a Value> {
+    match &expr.kind {
+        ExprKind::Name(n) if n == "input" => Some(scope.input),
+        ExprKind::Name(n) if n == "answer" => scope.answer,
+        ExprKind::Name(n) => scope.row.filter(|(name, _)| *name == n).map(|(_, v)| v).or_else(|| scope.bindings.and_then(|b| b.get(n))),
+        ExprKind::Field { base, name } => get(path_value(base, scope)?, name),
+        _ => None,
+    }
+}
+
 /// Evaluates a checked expression. `undefined` and `null` both evaluate to JSON `null`.
 pub fn evaluate(expr: &Expr, scope: &EvalScope) -> Value {
-    let value = |e: &Expr| evaluate(e, scope);
-    match &expr.kind {
+    evaluate_checked(expr, scope, false).expect("ordinary evaluation has no unresolved reads")
+}
+
+/// In ordered routes, propagate the first unresolved read without converting
+/// it to false or null. The caller dispatches to the uncertainty handler.
+pub fn evaluate_checked(expr: &Expr, scope: &EvalScope, ordered: bool) -> Result<Value, String> {
+    if let Some(v) = path_value(expr, scope) {
+        return Ok(v.clone());
+    }
+    let value = |e: &Expr| evaluate_checked(e, scope, ordered);
+    let question = |name: &str, field: &str| {
+        let answer = scope.questions.and_then(|q| q.get(name));
+        if ordered
+            && !matches!(field, "confident" | "defaulted")
+            && answer.is_some_and(|a| a["confident"] == false && a["defaulted"] == false)
+        {
+            return Err(name.to_owned());
+        }
+        Ok(answer.and_then(|a| get(a, field)).cloned().unwrap_or(Value::Null))
+    };
+    Ok(match &expr.kind {
         ExprKind::Literal(v) => v.to_json(),
         ExprKind::Name(name) => match name.as_str() {
             "input" => scope.input.clone(),
             "answer" => scope.answer.cloned().unwrap_or(Value::Null),
-            _ => scope
-                .questions
-                .and_then(|q| q.get(name))
-                .and_then(|answer| get(answer, "label"))
-                .cloned()
-                .unwrap_or(Value::Null),
+            _ => question(name, "label")?,
         },
         ExprKind::Field { base, name } => {
-            let parent = match &base.kind {
-                ExprKind::Name(b) if scope.questions.is_some_and(|q| q.contains_key(b)) => {
-                    scope.questions.unwrap()[b].clone()
+            if let ExprKind::Name(b) = &base.kind {
+                if scope.questions.is_some_and(|q| q.contains_key(b)) {
+                    return question(b, name);
                 }
-                _ => value(base),
-            };
-            get(&parent, name).cloned().unwrap_or(Value::Null)
+            }
+            get(&value(base)?, name).cloned().unwrap_or(Value::Null)
         }
         ExprKind::Record(fields) => {
             let mut map = Map::new();
             for field in fields {
-                map.insert(field.name.clone(), value(&field.value));
+                map.insert(field.name.clone(), value(&field.value)?);
             }
             Value::Object(map)
         }
-        ExprKind::Array(items) => Value::Array(items.iter().map(value).collect()),
-        ExprKind::Not(operand) => Value::Bool(value(operand) == Value::Bool(false)),
+        ExprKind::Array(items) => Value::Array(items.iter().map(value).collect::<Result<_, _>>()?),
+        ExprKind::Not(operand) => Value::Bool(value(operand)? == Value::Bool(false)),
+        ExprKind::Scan { first, source, variable, predicate } => {
+            let items = path_value(source, scope).and_then(Value::as_array).expect("checked array path");
+            for item in items {
+                let local = EvalScope { row: Some((&variable.name, item)), ..*scope };
+                if evaluate_checked(predicate, &local, ordered)? == true {
+                    return Ok(if *first { item.clone() } else { Value::Bool(true) });
+                }
+            }
+            if *first {
+                Value::Null
+            } else {
+                Value::Bool(false)
+            }
+        }
         ExprKind::Call { name, args } => {
-            let values: Vec<Value> = args.iter().map(value).collect();
+            if name == "len" {
+                if let Some(Value::Array(items)) = path_value(&args[0], scope) {
+                    return Ok(Value::from(items.len()));
+                }
+            }
+            let values: Vec<Value> = args.iter().map(value).collect::<Result<_, _>>()?;
             let text = |i: usize| values.get(i).and_then(Value::as_str).unwrap_or("");
             match name.as_str() {
                 "lower" => Value::from(text(0).to_lowercase()),
@@ -518,7 +628,7 @@ pub fn evaluate(expr: &Expr, scope: &EvalScope) -> Value {
                 "contains" => Value::Bool(text(0).contains(text(1))),
                 "any_in" => {
                     let (Some(Value::Array(a)), Some(Value::Array(b))) = (values.first(), values.get(1)) else {
-                        return Value::Bool(false);
+                        return Ok(Value::Bool(false));
                     };
                     Value::Bool(a.iter().any(|x| b.iter().any(|y| same(x, y))))
                 }
@@ -526,14 +636,26 @@ pub fn evaluate(expr: &Expr, scope: &EvalScope) -> Value {
             }
         }
         ExprKind::Binary { op, left, right } => {
-            let a = value(left);
+            if op == "==" || op == "!=" {
+                let path = if is_null(left) {
+                    Some(right)
+                } else if is_null(right) {
+                    Some(left)
+                } else {
+                    None
+                };
+                if let Some(v) = path.and_then(|e| path_value(e, scope)) {
+                    return Ok(Value::Bool(v.is_null() == (op == "==")));
+                }
+            }
+            let a = value(left)?;
             match op.as_str() {
-                "??" => return if a.is_null() { value(right) } else { a },
-                "and" => return Value::Bool(a == Value::Bool(true) && value(right) == Value::Bool(true)),
-                "or" => return Value::Bool(a == Value::Bool(true) || value(right) == Value::Bool(true)),
+                "??" => return if a.is_null() { value(right) } else { Ok(a) },
+                "and" => return Ok(Value::Bool(a == Value::Bool(true) && value(right)? == Value::Bool(true))),
+                "or" => return Ok(Value::Bool(a == Value::Bool(true) || value(right)? == Value::Bool(true))),
                 _ => {}
             }
-            let b = value(right);
+            let b = value(right)?;
             let contains = || b.as_array().is_some_and(|items| items.iter().any(|item| same(&a, item)));
             let order = || match (&a, &b) {
                 (Value::Number(x), Value::Number(y)) => {
@@ -554,7 +676,7 @@ pub fn evaluate(expr: &Expr, scope: &EvalScope) -> Value {
                 _ => false,
             })
         }
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -591,10 +713,12 @@ fn describe(expr: &Expr, parent: u8) -> String {
         ExprKind::Name(name) => name.clone(),
         ExprKind::Field { base, name } => format!("{}.{name}", describe(base, 6)),
         ExprKind::Array(items) => format!("[{}]", items.iter().map(|i| describe(i, 0)).collect::<Vec<_>>().join(", ")),
-        ExprKind::Record(fields) => format!(
-            "{{ {} }}",
-            fields.iter().map(|f| format!("{}: {}", f.name, describe(&f.value, 0))).collect::<Vec<_>>().join(", ")
-        ),
+        ExprKind::Record(fields) => {
+            format!("{{ {} }}", fields.iter().map(|f| format!("{}: {}", f.name, describe(&f.value, 0))).collect::<Vec<_>>().join(", "))
+        }
+        ExprKind::Scan { first, source, variable, predicate } => {
+            format!("{}({}, {} => {})", if *first { "first" } else { "any" }, describe(source, 0), variable.name, describe(predicate, 0))
+        }
         ExprKind::Call { name, args } => {
             format!("{name}({})", args.iter().map(|a| describe(a, 0)).collect::<Vec<_>>().join(", "))
         }

@@ -1,6 +1,6 @@
 import type { Expr } from "./ast.js";
 import { canonical, get } from "./data.js";
-import { BOOLEAN, INVALID, NUMBER, STRING, containsMedia, fieldType, isMediaKind, hasNull, isSubtype, literalType, members, union, uniqueNames, withoutNull, type Report, type StateShape, type Type } from "./types.js";
+import { BOOLEAN, INVALID, NUMBER, STRING, containsMedia, fieldType, isMediaKind, hasNull, isSubtype, literalType, members, nullable, union, uniqueNames, withoutNull, type Report, type StateShape, type Type } from "./types.js";
 
 export function visitExpr(expr: Expr, visit: (expr: Expr) => boolean | void): void {
   if (visit(expr) === false) return;
@@ -8,6 +8,7 @@ export function visitExpr(expr: Expr, visit: (expr: Expr) => boolean | void): vo
     case "field": visitExpr(expr.base, visit); break;
     case "array": expr.items.forEach(item => visitExpr(item, visit)); break;
     case "record": expr.fields.forEach(field => visitExpr(field.value, visit)); break;
+    case "scan": visitExpr(expr.source, visit); visitExpr(expr.predicate, visit); break;
     case "call": expr.args.forEach(arg => visitExpr(arg, visit)); break;
     case "not": visitExpr(expr.operand, visit); break;
     case "binary": visitExpr(expr.left, visit); visitExpr(expr.right, visit); break;
@@ -31,13 +32,31 @@ export function inputReads(expr: Expr, visit: (path: string, expr: Expr) => void
   });
 }
 
-export function narrowed(test: Expr, truth: boolean, known: ReadonlySet<string>): ReadonlySet<string> {
-  if (test.kind !== "binary") return known;
-  if (test.op === "and" && truth) return narrowed(test.right, truth, narrowed(test.left, truth, known));
-  if (test.op !== (truth ? "!=" : "==")) return known;
-  const path = test.left.kind === "literal" && test.left.value === null ? pathOf(test.right)
-    : test.right.kind === "literal" && test.right.value === null ? pathOf(test.left) : undefined;
-  return path ? new Set([...known, path]) : known;
+export type Facts = ReadonlySet<string>;
+
+export function intersect(a: Facts, b: Facts): Facts {
+  return new Set([...a].filter(path => b.has(path)));
+}
+
+// Compute both outcomes together. Expanding each short-circuit path separately
+// would revisit the left subtree exponentially for alternating and/or chains.
+export function outcomes(test: Expr, known: Facts): [Facts, Facts] {
+  if (test.kind === "not") {
+    const [yes, no] = outcomes(test.operand, known);
+    return [no, yes];
+  }
+  if (test.kind !== "binary") return [known, known];
+  const { left, right, op } = test;
+  if (op === "and" || op === "or") {
+    const [yes, no] = outcomes(left, known);
+    const [rYes, rNo] = outcomes(right, op === "and" ? yes : no);
+    return op === "and" ? [rYes, intersect(no, rNo)] : [intersect(yes, rYes), rNo];
+  }
+  const path = left.kind === "literal" && left.value === null ? pathOf(right)
+    : right.kind === "literal" && right.value === null ? pathOf(left) : undefined;
+  if (!path || (op !== "==" && op !== "!=")) return [known, known];
+  const present = new Set([...known, path]);
+  return op === "!=" ? [present, known] : [known, present];
 }
 
 export interface QuestionType {
@@ -48,6 +67,8 @@ export interface QuestionType {
 
 export interface Scope {
   input: Type;
+  bindings?: ReadonlyMap<string, Type>;
+  row?: { name: string; type: Type };
   answer?: Type;
   questions?: ReadonlyMap<string, QuestionType>;
 }
@@ -76,7 +97,8 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
       return typeof expr.value === "number" && !Number.isFinite(expr.value)
         ? here("JY202", "Number is not finite") : literalType(expr.value);
     case "name": {
-      const type = expr.name === "answer" ? scope.answer : scope.questions?.get(expr.name)?.label;
+      const type = expr.name === "answer" ? scope.answer : expr.name === scope.row?.name
+        ? scope.row.type : scope.bindings?.get(expr.name) ?? scope.questions?.get(expr.name)?.label;
       return type ? refined(type) : here("JY201", `"${expr.name}" is out of scope`);
     }
     case "field": {
@@ -97,7 +119,22 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
     case "not":
       need(child(expr.operand), BOOLEAN, expr.operand);
       return BOOLEAN;
+    case "scan": {
+      if (scope.row) return here("JY202", "Collection predicates cannot nest");
+      const list = child(expr.source);
+      if (hasNull(list)) return here("JY203", "Narrow the optional array before scanning it");
+      if (!members(list).every(m => m.kind === "array"))
+        return here("JY202", "Collection predicates require an array");
+      const name = expr.variable.name;
+      if (scope.questions?.has(name) || scope.bindings?.has(name))
+        return here("JY201", "Row variable shadows an existing name");
+      const item = arrayItem(list);
+      const predicate = infer(expr.predicate, { ...scope, row: { name, type: item } }, report, known);
+      need(predicate, BOOLEAN, expr.predicate);
+      return expr.name === "any" ? BOOLEAN : nullable(item);
+    }
     case "call": {
+      if (scope.row && expr.name === "any_in") return here("JY202", "Collection predicates cannot scan other arrays");
       const types = expr.args.map(arg => child(arg));
       const arity = ["lower", "len"].includes(expr.name) ? 1 : 2;
       if (types.length !== arity) return here("JY202", `${expr.name} expects ${arity} arguments`);
@@ -132,8 +169,8 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
     case "binary": {
       const { left, right, op } = expr;
       const a = child(left);
-      const b = child(right, op === "and" ? narrowed(left, true, known)
-        : op === "or" ? narrowed(left, false, known) : known);
+      const b = child(right, op === "and" ? outcomes(left, known)[0]
+        : op === "or" ? outcomes(left, known)[1] : known);
       if (op === "??") return union([withoutNull(a), ...(hasNull(a) ? [b] : [])]);
       if (op === "and" || op === "or") {
         need(a, BOOLEAN, left); need(b, BOOLEAN, right);
@@ -145,6 +182,14 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
         const eq = op === "==" || op === "!=";
         if (!eq || !(isNull(left) || isNull(right))) return here("JY202", eq ? "Media values can only be compared with null"
           : op === "in" || op === "not in" ? "Media values cannot be tested for membership" : "Media values cannot be ordered");
+      }
+      if (scope.row) {
+        const deep = (t: Type) => members(t).some(m => m.kind === "array" || m.kind === "record");
+        if (op === "in" || op === "not in") {
+          if (right.kind !== "array" || deep(a)) return here("JY202", "Row membership requires a scalar and a literal list");
+        } else if ((deep(a) || deep(b)) && a.kind !== "null" && b.kind !== "null") {
+          return here("JY202", "Row comparisons require scalar values");
+        }
       }
       if (op === "in" || op === "not in") {
         const nullSafe = withoutNull(b);
@@ -200,8 +245,16 @@ function validDomainList(expr: Expr, item: Type, scope: Scope): boolean {
     || validDomainLiteral(expr, { kind: "literal", value: type.value, span: expr.span }, scope));
 }
 
+// An unresolved read aborts an ordered arm, including negation and inline returns.
+export class UncertainRead {
+  constructor(readonly question: string) {}
+}
+
 export interface EvalScope {
+  unresolved?: ReadonlySet<string>;
   input: unknown;
+  bindings?: ReadonlyMap<string, unknown>;
+  row?: { name: string; value: unknown };
   answer?: unknown;
   questions?: Readonly<Record<string, { label: unknown }>>;
 }
@@ -215,10 +268,15 @@ export function evaluate(expr: Expr, scope: EvalScope): unknown {
   switch (expr.kind) {
     case "literal": return expr.value;
     case "name":
+      if (expr.name === scope.row?.name) return scope.row.value;
+      if (scope.bindings?.has(expr.name)) return scope.bindings.get(expr.name);
+      if (scope.unresolved?.has(expr.name)) throw new UncertainRead(expr.name);
       return expr.name === "input" ? scope.input : expr.name === "answer" ? scope.answer
         : scope.questions && Object.hasOwn(scope.questions, expr.name) ? scope.questions[expr.name].label : null;
     case "field": {
       const base = expr.base;
+      if (base.kind === "name" && scope.unresolved?.has(base.name)
+        && expr.name !== "confident" && expr.name !== "defaulted") throw new UncertainRead(base.name);
       const parent = base.kind === "name" && scope.questions && Object.hasOwn(scope.questions, base.name)
         ? scope.questions[base.name] : value(base);
       return get(parent, expr.name) ?? null;
@@ -226,6 +284,16 @@ export function evaluate(expr: Expr, scope: EvalScope): unknown {
     case "record": return Object.fromEntries(expr.fields.map(field => [field.name, value(field.value)]));
     case "array": return expr.items.map(value);
     case "not": return value(expr.operand) === false;
+    case "scan": {
+      const items = value(expr.source) as unknown[];
+      const row = { name: expr.variable.name, value: null as unknown };
+      const local = { ...scope, row };
+      for (const item of items) {
+        row.value = item;
+        if (evaluate(expr.predicate, local) === true) return expr.name === "any" ? true : item;
+      }
+      return expr.name === "any" ? false : null;
+    }
     case "call": {
       const [a, b] = expr.args.map(value);
       switch (expr.name) {
@@ -265,10 +333,10 @@ export function evaluate(expr: Expr, scope: EvalScope): unknown {
 /** The media shape of a state expression whose static type is `type`. Array/record literals and
  * `??` keep each branch's own shape instead of the joined union, so `[input.voice, input.scan]`
  * and `input.photo ?? input.invoice` preserve their selected media kind. */
-export function stateShape(expr: Expr, type: Type, scope: Scope): StateShape {
+export function stateShape(expr: Expr, type: Type, scope: Scope, known: Facts): StateShape {
   if (!containsMedia(type)) return type;
   const quiet: Report = () => {};
-  const shape = (item: Expr) => stateShape(item, infer(item, scope, quiet), scope);
+  const shape = (item: Expr) => stateShape(item, infer(item, scope, quiet, known), scope, known);
   if (expr.kind === "array") return { kind: "tuple", items: expr.items.map(shape) };
   if (expr.kind === "record") return { kind: "fields", fields: expr.fields.map(field => ({ name: field.name, shape: shape(field.value) })) };
   if (expr.kind === "binary" && expr.op === "??") return { kind: "coalesce", left: shape(expr.left), right: shape(expr.right) };

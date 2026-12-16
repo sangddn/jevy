@@ -40,7 +40,7 @@
 use crate::ast::{Arm, Entry, Expr, Scalar, Target, TargetKind};
 use crate::check::{CompiledFlow, CompiledNode, CompiledQuestion};
 use crate::diagnostics::Diagnostic;
-use crate::expr::{describe_expr, evaluate, EvalScope};
+use crate::expr::{describe_expr, evaluate, evaluate_checked, EvalScope};
 use crate::json::{get, num, object, opt_string, stringify};
 use crate::media::{find_media, resolve_state, state_tokens, summarize_media, MediaRef, PathKey};
 use crate::normalize::{normalize, passes_thresholds, QuestionObservation, QuestionSpec};
@@ -247,7 +247,7 @@ impl fmt::Display for EvalError {
                 write!(f, "Invalid jevy input: {}", parts.join("; "))
             }
             EvalError::Execution { code, node_id } => {
-                let suffix = if code == "aborted" { "" } else { " with no failure branch" };
+                let suffix = if code == "aborted" || code == "model_mismatch" { "" } else { " with no failure branch" };
                 write!(f, "jevy stopped at \"{node_id}\" ({code}){suffix}")
             }
             EvalError::Compile { diagnostics } => {
@@ -399,6 +399,7 @@ enum CallResult {
 }
 
 struct Selection {
+    output: Option<Value>,
     branch: String,
     target: Target,
     rules: Option<Vec<Value>>,
@@ -408,7 +409,7 @@ struct Selection {
 
 enum Phase {
     Ready,
-    Waiting(Step),
+    Waiting(Step, Value), // request and trace projection, evaluated once
     Finished(Step),
 }
 
@@ -417,6 +418,7 @@ pub struct Session {
     flow: Arc<CompiledFlow>,
     options: SessionOptions,
     input: Value,
+    bindings: Map<String, Value>,
     node_id: String,
     trace: Trace,
     phase: Phase,
@@ -496,11 +498,43 @@ impl Session {
             total_cost_usd: Some(0.0),
             steps: Vec::new(),
         };
-        let (input, phase) = match validate(&flow.input, input, Mode::Input, "$") {
+        let mut bindings = Map::new();
+        let checked = validate(&flow.input, input, Mode::Input, "$").and_then(|input| {
+            for path in &flow.scan_paths {
+                let list = path.split('.').try_fold(&input, get).and_then(Value::as_array);
+                if list.is_some_and(|rows| rows.len() as f64 > flow.max_scan_items) {
+                    return Err(vec![Issue { path: format!("$.{path}"), message: "Array exceeds max_scan_items".into() }]);
+                }
+            }
+            let scope = EvalScope { input: &input, answer: None, questions: None, bindings: None, row: None };
+            for b in &flow.bindings {
+                bindings.insert(b.name.clone(), evaluate(&b.value, &scope));
+            }
+            Ok(input)
+        });
+        let (input, mut phase) = match checked {
             Ok(input) => (input, Phase::Ready),
             Err(issues) => (Value::Null, Phase::Finished(Step::Failed(EvalError::Input { issues }))),
         };
-        Session { node_id: flow.start.clone(), flow, options, input, trace, phase }
+        let mut options = options;
+        if let Some((judge, chat)) = &flow.priced_models {
+            if matches!(phase, Phase::Ready) {
+                for (id, node) in flow.nodes.iter() {
+                    let conflict = match node {
+                        CompiledNode::Judge { model: None, .. } => options.model.as_ref().is_some_and(|m| m != judge),
+                        CompiledNode::Escalate { model: None, .. } => options.escalation_model.as_ref().is_some_and(|m| m != chat),
+                        _ => false,
+                    };
+                    if conflict {
+                        phase = Phase::Finished(Step::Failed(EvalError::Execution { code: "model_mismatch".into(), node_id: id.clone() }));
+                        break;
+                    }
+                }
+            }
+            options.model = Some(judge.clone());
+            options.escalation_model = Some(chat.clone());
+        }
+        Session { node_id: flow.start.clone(), flow, options, input, bindings, trace, phase }
     }
 
     pub fn flow(&self) -> &CompiledFlow {
@@ -516,13 +550,13 @@ impl Session {
     pub fn step(&mut self) -> Step {
         match &self.phase {
             Phase::Ready => self.run(None),
-            Phase::Waiting(step) | Phase::Finished(step) => step.clone(),
+            Phase::Waiting(step, _) | Phase::Finished(step) => step.clone(),
         }
     }
 
     /// Supplies the answer to a pending [`Step::NeedJudgment`].
     pub fn supply_judgment(&mut self, response: JudgmentResponse) -> Step {
-        if !matches!(self.phase, Phase::Waiting(Step::NeedJudgment(_))) {
+        if !matches!(self.phase, Phase::Waiting(Step::NeedJudgment(_), _)) {
             return self.protocol_error("No judgment is pending");
         }
         let provider = self.options.provider.clone();
@@ -541,7 +575,7 @@ impl Session {
 
     /// Supplies the answer to a pending [`Step::NeedEscalation`].
     pub fn supply_escalation(&mut self, response: EscalationResponse) -> Step {
-        let Phase::Waiting(Step::NeedEscalation(_)) = &self.phase else {
+        let Phase::Waiting(Step::NeedEscalation(_), _) = &self.phase else {
             return self.protocol_error("No escalation is pending");
         };
         let CompiledNode::Escalate { answer, .. } = self.flow.nodes.get(&self.node_id).expect("pending node") else {
@@ -569,8 +603,8 @@ impl Session {
     /// Supplies a JSON response to whichever request is pending.
     pub fn supply_json(&mut self, response: &Value) -> Step {
         match &self.phase {
-            Phase::Waiting(Step::NeedJudgment(_)) => self.supply_judgment(JudgmentResponse::from_json(response)),
-            Phase::Waiting(Step::NeedEscalation(_)) => self.supply_escalation(EscalationResponse::from_json(response)),
+            Phase::Waiting(Step::NeedJudgment(_), _) => self.supply_judgment(JudgmentResponse::from_json(response)),
+            Phase::Waiting(Step::NeedEscalation(_), _) => self.supply_escalation(EscalationResponse::from_json(response)),
             _ => self.protocol_error("No request is pending"),
         }
     }
@@ -611,12 +645,18 @@ impl Session {
     }
 
     fn scope<'a>(&'a self, selection: &'a Selection) -> EvalScope<'a> {
-        EvalScope { input: &self.input, answer: selection.answer.as_ref(), questions: selection.answers.as_ref() }
+        EvalScope {
+            input: &self.input,
+            bindings: Some(&self.bindings),
+            row: None,
+            answer: selection.answer.as_ref(),
+            questions: selection.answers.as_ref(),
+        }
     }
 
     fn arm_selection(&self, arms: &[Arm], answers: Option<Map<String, Value>>) -> (Selection, Value) {
         let mut rules = Vec::new();
-        let scope = EvalScope { input: &self.input, answer: None, questions: answers.as_ref() };
+        let scope = EvalScope { input: &self.input, bindings: Some(&self.bindings), row: None, answer: None, questions: answers.as_ref() };
         for (index, arm) in arms.iter().enumerate() {
             let taken = arm.test.as_ref().map_or(true, |test| evaluate(test, &scope) == Value::Bool(true));
             let text = arm.test.as_ref().map_or_else(|| "else".to_owned(), |t| format!("when {}", describe_expr(t)));
@@ -626,11 +666,53 @@ impl Session {
                     Some(_) => (Value::from(index), format!("when {}", index + 1)),
                     None => (Value::from("else"), "else".to_owned()),
                 };
-                let selection = Selection { branch, target: arm.target.clone(), rules: Some(rules), answers, answer: None };
+                let selection = Selection { output: None, branch, target: arm.target.clone(), rules: Some(rules), answers, answer: None };
                 return (selection, matched);
             }
         }
         unreachable!("every arm list ends in else")
+    }
+
+    fn ordered_selection(&self, arms: &[Arm], after: usize, handler: &Target, answers: &Map<String, Value>, unresolved: &str) -> Selection {
+        let scope = EvalScope { input: &self.input, bindings: Some(&self.bindings), row: None, answer: None, questions: Some(answers) };
+        let mut rules = Vec::new();
+        let mut blocked = unresolved.to_owned();
+        for (index, arm) in arms.iter().take(after).enumerate() {
+            let test = arm.test.as_ref().expect("handler precedes else");
+            let text = format!("when {}", describe_expr(test));
+            match evaluate_checked(test, &scope, true) {
+                Err(q) => {
+                    blocked = q;
+                    break;
+                }
+                Ok(Value::Bool(true)) => {}
+                _ => {
+                    rules.push(rule(text, false));
+                    continue;
+                }
+            }
+            let output = match &arm.target.kind {
+                TargetKind::Return(expr) => match evaluate_checked(expr, &scope, true) {
+                    Ok(value) => Some(value),
+                    Err(q) => {
+                        blocked = q;
+                        break;
+                    }
+                },
+                _ => None,
+            };
+            rules.push(rule(text, true));
+            return Selection {
+                branch: format!("when {}", index + 1),
+                target: arm.target.clone(),
+                output,
+                rules: Some(rules),
+                answers: None,
+                answer: None,
+            };
+        }
+        rules.push(rule(format!("on uncertain ({blocked})"), true));
+        Selection { branch: "on uncertain".into(), target: handler.clone(), output: None, rules: Some(rules), answers: None, answer: None }
     }
 
     fn projection(&self, state: &[Entry<Expr>], values: &Map<String, Value>, skipped: bool) -> Value {
@@ -668,24 +750,11 @@ impl Session {
                     selection
                 }
                 CompiledNode::Leaf { target } => {
-                    Selection { branch: "return".into(), target: target.clone(), rules: None, answers: None, answer: None }
+                    Selection { output: None, branch: "return".into(), target: target.clone(), rules: None, answers: None, answer: None }
                 }
                 CompiledNode::Judge { model, state, state_types, .. }
                 | CompiledNode::Escalate { model, state, state_types, .. } => {
                     let judge = matches!(node, CompiledNode::Judge { .. });
-                    let scope = EvalScope { input: &self.input, answer: None, questions: None };
-                    let mut values = Map::new();
-                    let mut media = Vec::new();
-                    for (item, ty) in state.iter().zip(state_types) {
-                        let (value, resolved) = resolve_state(&item.value, ty, &scope);
-                        find_media(&resolved, &value, vec![PathKey::Key(item.name.clone())], &mut media);
-                        values.insert(item.name.clone(), value);
-                    }
-                    let values_json = Value::Object(values.clone());
-                    let skipped = state_tokens(&values_json, &media) > flow.max_state_tokens;
-                    // Traces summarize media (`<image image/png 42 KB>`) rather than copying base64 payloads.
-                    let traced = if media.is_empty() { values.clone() } else { summarize_media(&values, &media) };
-                    let projection = self.projection(state, &traced, skipped);
                     let model = model.clone().or_else(|| {
                         if judge {
                             self.options.model.clone()
@@ -693,22 +762,33 @@ impl Session {
                             self.options.escalation_model.clone()
                         }
                     });
-                    let provider = if judge { self.options.provider.clone() } else { self.escalation_provider() };
-                    let result = match incoming.take() {
-                        Some(result) => result,
-                        None if skipped => {
+                    let (projection, result) = if let Some(result) = incoming.take() {
+                        let Phase::Waiting(_, projection) = &mut self.phase else { unreachable!() };
+                        (projection.take(), result)
+                    } else {
+                        let scope =
+                            EvalScope { input: &self.input, bindings: Some(&self.bindings), row: None, answer: None, questions: None };
+                        let mut values = Map::new();
+                        let mut media = Vec::new();
+                        for (item, ty) in state.iter().zip(state_types) {
+                            let (value, resolved) = resolve_state(&item.value, ty, &scope);
+                            find_media(&resolved, &value, vec![PathKey::Key(item.name.clone())], &mut media);
+                            values.insert(item.name.clone(), value);
+                        }
+                        let values_json = Value::Object(values.clone());
+                        let skipped = state_tokens(&values_json, &media) > flow.max_state_tokens;
+                        // Traces summarize media (`<image image/png 42 KB>`) rather than copying base64 payloads.
+                        let traced = if media.is_empty() { values.clone() } else { summarize_media(&values, &media) };
+                        let projection = self.projection(state, &traced, skipped);
+                        let provider = if judge { self.options.provider.clone() } else { self.escalation_provider() };
+                        let result = if skipped {
                             let metrics = Metrics { cost_usd: Some(0.0), ..Metrics::failed(provider, false) };
                             if judge {
-                                CallResult::Judge {
-                                    metrics,
-                                    observations: Map::new(),
-                                    error_code: Some("state_too_large".into()),
-                                }
+                                CallResult::Judge { metrics, observations: Map::new(), error_code: Some("state_too_large".into()) }
                             } else {
                                 CallResult::Escalate { metrics, result: Err("state_too_large".into()) }
                             }
-                        }
-                        None => {
+                        } else {
                             let step = match node {
                                 CompiledNode::Judge { questions, .. } => Step::NeedJudgment(JudgmentRequest {
                                     node_id: node_id.clone(),
@@ -719,23 +799,22 @@ impl Session {
                                     session_id: self.options.session_id.clone(),
                                     media,
                                 }),
-                                CompiledNode::Escalate { ask, schema, max_output_tokens, .. } => {
-                                    Step::NeedEscalation(EscalateRequest {
-                                        node_id: node_id.clone(),
-                                        model,
-                                        instructions: ask.clone(),
-                                        state: values_json,
-                                        schema: schema.clone(),
-                                        max_output_tokens: *max_output_tokens,
-                                        data_collection: flow.data_collection.clone(),
-                                        media,
-                                    })
-                                }
+                                CompiledNode::Escalate { ask, schema, max_output_tokens, .. } => Step::NeedEscalation(EscalateRequest {
+                                    node_id: node_id.clone(),
+                                    model,
+                                    instructions: ask.clone(),
+                                    state: values_json,
+                                    schema: schema.clone(),
+                                    max_output_tokens: *max_output_tokens,
+                                    data_collection: flow.data_collection.clone(),
+                                    media,
+                                }),
                                 _ => unreachable!(),
                             };
-                            self.phase = Phase::Waiting(step.clone());
+                            self.phase = Phase::Waiting(step.clone(), projection);
                             return step;
-                        }
+                        };
+                        (projection, result)
                     };
                     self.phase = Phase::Ready;
                     match self.observe(node, &node_id, model, projection, result) {
@@ -749,7 +828,7 @@ impl Session {
                 self.node_id = selection.target.goto_name().expect("goto").to_owned();
                 continue;
             };
-            let value = evaluate(expr, &self.scope(&selection));
+            let value = selection.output.as_ref().cloned().unwrap_or_else(|| evaluate(expr, &self.scope(&selection)));
             let output = match validate(&flow.output, &value, Mode::Output, "$") {
                 Ok(output) => output,
                 Err(_) => {
@@ -777,12 +856,20 @@ impl Session {
     ) -> Result<Selection, EvalError> {
         let aborted = |code: &Option<String>| code.as_deref() == Some("aborted");
         let simple = |branch: &str, target: &Target| Selection {
+            output: None,
             branch: branch.into(),
             target: target.clone(),
             rules: None,
             answers: None,
             answer: None,
         };
+        let (metrics, cancelled) = match &result {
+            CallResult::Judge { metrics, error_code, .. } => (metrics, aborted(error_code)),
+            CallResult::Escalate { metrics, result } => (metrics, matches!(result, Err(e) if e == "aborted")),
+        };
+        if self.flow.priced_models.is_some() && !cancelled && metrics.response_model.is_some() && metrics.response_model != model {
+            return Err(EvalError::Execution { code: "model_mismatch".into(), node_id: node_id.into() });
+        }
         match (node, result) {
             (
                 CompiledNode::Judge { questions, uncertain, error, routing, .. },
@@ -832,9 +919,8 @@ impl Session {
                     }
                     object(fields)
                 });
-                let is_uncertain = !missing
-                    && uncertain.is_some()
-                    && answers.values().any(|a| get(a, "confident") != Some(&Value::Bool(true)) && get(a, "defaulted") != Some(&Value::Bool(true)));
+                let unresolved =
+                    questions.iter().find(|q| answers.get(&q.name).is_some_and(|a| a["confident"] == false && a["defaulted"] == false));
                 let selection = if missing {
                     match (error, uncertain) {
                         (Some(error), _) => simple("on error", error),
@@ -849,8 +935,13 @@ impl Session {
                             return Err(EvalError::Execution { code, node_id: node_id.into() });
                         }
                     }
-                } else if is_uncertain {
-                    simple("on uncertain", uncertain.as_ref().expect("checked"))
+                } else if let (Some(q), Some(handler)) = (unresolved, uncertain) {
+                    match routing {
+                        crate::ast::Routing::Route { arms, uncertain_after: Some(after) } => {
+                            self.ordered_selection(arms, *after, handler, &answers, &q.name)
+                        }
+                        _ => simple("on uncertain", handler),
+                    }
                 } else {
                     match routing {
                         crate::ast::Routing::Match { question, branches } => {
@@ -860,6 +951,7 @@ impl Session {
                                 .find(|b| label.as_str() == Some(b.name.as_str()))
                                 .expect("match is exhaustive");
                             Selection {
+                                output: None,
                                 branch: branch.name.clone(),
                                 target: branch.value.clone(),
                                 rules: Some(vec![rule(format!("match {} = {}", question.name, stringify(&label)), true)]),
@@ -867,7 +959,7 @@ impl Session {
                                 answer: None,
                             }
                         }
-                        crate::ast::Routing::Route { arms } => self.arm_selection(arms, Some(answers.clone())).0,
+                        crate::ast::Routing::Route { arms, .. } => self.arm_selection(arms, Some(answers.clone())).0,
                     }
                 };
                 let mut fields = metrics.fields();
@@ -898,6 +990,7 @@ impl Session {
                 }
                 let selection = match &result {
                     Ok(value) => Selection {
+                        output: None,
                         branch: "then".into(),
                         target: then.clone(),
                         rules: None,

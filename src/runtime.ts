@@ -1,14 +1,14 @@
 import { AdapterError, type JudgmentAdapter, type JudgmentQuestion, type JudgmentRequest, type JudgmentUsage, type EscalationAdapter, type EscalateRequest } from "./adapters/types.js";
 import type { Arm, Target } from "./ast.js";
 import { compileFlow, type CompiledFlow, type CompiledNode, type CompiledQuestion, type CompilePolicy } from "./check.js";
-import { dictionary, sha256, tokenEstimate, withoutSpans } from "./data.js";
+import { dictionary, get, sha256, tokenEstimate, withoutSpans } from "./data.js";
 import type { Diagnostic } from "./diagnostics.js";
-import { evaluate, type EvalScope } from "./expr.js";
+import { evaluate, UncertainRead, type EvalScope } from "./expr.js";
 import { passesThresholds, type NormalizedAnswer, type Observation, type QuestionObservation } from "./normalize.js";
 import { JEVY_META } from "./meta.js";
 import { describeExpr } from "./trace.js";
 import { describeMedia, findMedia, replaceMedia, resolveState, stateTokens, type MediaRef } from "./media.js";
-import { DEFAULT_CHAT_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PRICING, findRate } from "./pricing.js";
+import { isSimulation } from "./adapters/mock.js";
 import { decodeEscalation, validate, type Issue } from "./types.js";
 
 export interface RunOptions {
@@ -40,7 +40,7 @@ export class FlowInputError extends Error {
 
 export class FlowExecutionError extends Error {
   constructor(readonly code: string, readonly nodeId: string) {
-    super(`${JEVY_META.name} stopped at "${nodeId}" (${code})${code === "aborted" ? "" : " with no failure branch"}`);
+    super(`${JEVY_META.name} stopped at "${nodeId}" (${code})${code === "aborted" || code === "model_mismatch" ? "" : " with no failure branch"}`);
     this.name = "FlowExecutionError";
   }
 }
@@ -104,7 +104,7 @@ type ObservationResult =
 type CallResult = ObservationResult & Omit<CallTrace, "model" | "nodeId" | "next" | "matchedBranch" | "rules" | "projection">;
 type InternalRun = Omit<ExecutionTrace, "flowHash" | "flowName" | "flowVersion" | "startedAt" | "totalLatencyMs">;
 
-type Selection = { branch: string; target: Target; scope: EvalScope; rules?: EvaluatedRule[] };
+type Selection = { branch: string; target: Target; scope: EvalScope; rules?: EvaluatedRule[]; output?: unknown };
 
 function armSelection(arms: Arm[], scope: EvalScope): Selection & { index: number | "else" } {
   const rules: EvaluatedRule[] = [];
@@ -115,6 +115,36 @@ function armSelection(arms: Arm[], scope: EvalScope): Selection & { index: numbe
       target: arm.target, scope, rules };
   }
   throw new Error("No branch matched");
+}
+
+// Only needed when an ordered judge has unresolved observations. The handler
+// itself uses the node entry scope, never a partially evaluated question scope.
+function orderedSelection(arms: Arm[], after: number, handler: Target, scope: EvalScope,
+  answers: Record<string, TracedAnswer>, unresolved: Set<string>): Selection {
+  const context = { ...scope, questions: answers, unresolved };
+  const rules: EvaluatedRule[] = [];
+  const blocked = (question: string): Selection => ({
+    branch: "on uncertain", target: handler, scope,
+    rules: [...rules, { text: "on uncertain (" + question + ")", taken: true }],
+  });
+  try {
+    for (const [i, arm] of arms.entries()) {
+      if (i === after) return blocked(unresolved.values().next().value!);
+      const text = "when " + describeExpr(arm.test!);
+      if (!evaluate(arm.test!, context)) {
+        rules.push({ text, taken: false });
+        continue;
+      }
+      const target = arm.target;
+      const output = target.kind === "return" ? evaluate(target.expr, context) : undefined;
+      rules.push({ text, taken: true });
+      return { branch: `when ${i + 1}`, target, scope: context, rules, output };
+    }
+  } catch (error) {
+    if (error instanceof UncertainRead) return blocked(error.question);
+    throw error;
+  }
+  throw new Error("Missing ordered uncertainty handler");
 }
 
 const selectedRules = (selection: Selection): EvaluatedRule[] => selection.rules ?? [{ text: selection.branch, taken: true }];
@@ -159,11 +189,36 @@ type ExecutionOptions = Omit<RunOptions, "adapter" | "escalation"> & {
   escalationProvider?: string;
 };
 
-export function* execute(flow: CompiledFlow, rawInput: unknown, options: ExecutionOptions):
-  Generator<Call, { output: unknown; receipt: InternalRun }, CallResult> {
+export function prepareInput(flow: CompiledFlow, rawInput: unknown): EvalScope {
   const parsed = validate(flow.input, rawInput, "input");
   if (!parsed.ok) throw new FlowInputError(parsed.issues);
-  const scope: EvalScope = { input: parsed.value };
+  if (flow.scans) {
+    for (const path of flow.scans.paths) {
+      const list = path.split(".").reduce<unknown>(get, parsed.value);
+      if (Array.isArray(list) && list.length > flow.scans.maxItems)
+        throw new FlowInputError([{ path: "$." + path, message: "Array exceeds max_scan_items" }]);
+    }
+  }
+  return { input: parsed.value,
+    bindings: new Map(flow.bindings?.map(b => [b.name, evaluate(b.value, { input: parsed.value })])) };
+}
+
+// Values have passed schema validation. Keep the adapter boundary portable to
+// hosts without structuredClone, including isolated JavaScript runtimes.
+function detach<T>(value: T): T {
+  return value !== null && typeof value === "object" ? JSON.parse(JSON.stringify(value)) : value;
+}
+
+export function* execute(flow: CompiledFlow, rawInput: unknown, options: ExecutionOptions):
+  Generator<Call, { output: unknown; receipt: InternalRun }, CallResult> {
+  const scope = prepareInput(flow, rawInput);
+  // Check the whole plan before the first call, including later escalations.
+  if (flow.pricedModels) for (const node of Object.values(flow.nodes)) {
+    if ((node.kind !== "judge" && node.kind !== "escalate") || node.model !== undefined) continue;
+    const requested = node.kind === "judge" ? options.model : options.escalationModel;
+    if (requested !== undefined && requested !== flow.pricedModels[node.kind])
+      throw new FlowExecutionError("model_mismatch", node.name);
+  }
   const receipt: InternalRun = { steps: [], totalCostUsd: 0, judgeCalls: 0, escalateCalls: 0 };
   let nodeId = flow.start;
   for (;;) {
@@ -196,9 +251,10 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
       const traced = options.includeState && !skipped
         ? replaceMedia(state, media, (ref, value) => describeMedia(ref.kind, value)) as Record<string, unknown> : state;
       const projection = node.state.map(({ name, value }) => ({ name, expression: describeExpr(value),
-        ...(options.includeState && !skipped ? { value: structuredClone(traced[name]) } : {}) }));
-      const model = node.model ?? (node.kind === "judge" ? options.model : options.escalationModel);
-      const base = { nodeId, model, state, dataCollection: flow.dataCollection, signal: options.signal,
+        ...(options.includeState && !skipped ? { value: detach(traced[name]) } : {}) }));
+      const model = node.model ?? flow.pricedModels?.[node.kind] ?? (node.kind === "judge" ? options.model : options.escalationModel);
+      // Adapter code must never invalidate a guard's proof about the input snapshot.
+      const base = { nodeId, model, state: detach(state), dataCollection: flow.dataCollection, signal: options.signal,
         ...(media.length ? { media } : {}) };
       if (node.kind === "judge") {
         const request: JudgmentRequest = { ...base, sessionId: options.sessionId,
@@ -207,6 +263,8 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
         if (response.kind !== "judge") throw new Error("Expected decision observations");
         const { observations, errorCode, kind, ...metrics } = response;
         if (errorCode === "aborted" || options.signal?.aborted) throw new FlowExecutionError("aborted", nodeId);
+        if (flow.pricedModels && metrics.responseModel != null && metrics.responseModel !== model)
+          throw new FlowExecutionError("model_mismatch", nodeId);
         const answers = dictionary<TracedAnswer>();
         const failed = dictionary<string>();
         let missing = errorCode !== undefined;
@@ -233,13 +291,18 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
           code: errorCode ?? (failedNames.length === 1 ? failed[failedNames[0]] : "question_failure"),
           questions: failedNames, details: failed, ...(errorCode !== undefined ? { request: true as const } : {}),
         } : undefined;
-        const uncertain = !missing && node.uncertain !== undefined
-          && Object.values(answers).some(answer => !answer.confident && !answer.defaulted);
+        const unresolved = new Set(node.questions.filter(q => {
+          const a = answers[q.name];
+          return a && !a.confident && !a.defaulted;
+        }).map(q => q.name));
         if (missing) {
           if (!node.error && !node.uncertain) throw new FlowExecutionError(failure?.code ?? "missing_answer", nodeId);
           selected = node.error ? { branch: "on error", target: node.error, scope }
             : { branch: "on uncertain", target: node.uncertain!, scope };
-        } else if (uncertain) {
+        } else if (node.uncertain && unresolved.size && node.routing.kind === "route"
+          && node.routing.uncertainAfter !== undefined) {
+          selected = orderedSelection(node.routing.arms, node.routing.uncertainAfter, node.uncertain, scope, answers, unresolved);
+        } else if (node.uncertain && unresolved.size) {
           selected = { branch: "on uncertain", target: node.uncertain!, scope };
         } else {
           const context = { ...scope, questions: answers };
@@ -263,6 +326,8 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
         const { result, kind, ...metrics } = response;
         if (options.signal?.aborted || ("errorCode" in result && result.errorCode === "aborted"))
           throw new FlowExecutionError("aborted", nodeId);
+        if (flow.pricedModels && metrics.responseModel != null && metrics.responseModel !== model)
+          throw new FlowExecutionError("model_mismatch", nodeId);
         if ("value" in result) {
           selected = { branch: "then", target: node.then, scope: { ...scope, answer: result.value } };
         } else selected = { branch: "on error", target: node.error, scope };
@@ -277,7 +342,7 @@ export function* execute(flow: CompiledFlow, rawInput: unknown, options: Executi
       continue;
     }
 
-    const result = validate(flow.output, evaluate(selected.target.expr, selected.scope), "output");
+    const result = validate(flow.output, selected.output === undefined ? evaluate(selected.target.expr, selected.scope) : selected.output, "output");
     if (!result.ok) throw new Error("Output violated compiler invariant");
     receipt.steps.push({ kind: "return", nodeId, output: result.value });
     return { output: result.value, receipt };
@@ -392,13 +457,20 @@ function flowHash(flow: CompiledFlow): Promise<string> {
   return hash;
 }
 
+function routes(options: RunOptions, pricing: boolean) {
+  const chat = options.escalation ?? options.adapter;
+  return {
+    model: options.model ?? (pricing && isSimulation(options.adapter) ? undefined : options.adapter.defaultModel),
+    escalationModel: options.escalationModel ?? (pricing && isSimulation(chat) ? undefined
+      : options.escalation ? options.escalation.defaultModel : options.adapter.defaultEscalationModel),
+  };
+}
+
 export async function drive<T>(flow: CompiledFlow, input: unknown, options: RunOptions, memo?: Memo): Promise<JevyResult<T>> {
   const start = nowMs();
   const startedAt = new Date().toISOString();
   const iterator = execute(flow, input, {
-    ...options, model: options.model ?? options.adapter.defaultModel,
-    escalationModel: options.escalationModel ?? (options.escalation
-      ? options.escalation.defaultModel : options.adapter.defaultEscalationModel),
+    ...options, ...routes(options, !!flow.pricedModels),
     judgmentProvider: options.adapter.provider,
     escalationProvider: options.escalation ? options.escalation.provider : options.adapter.provider,
   });
@@ -427,12 +499,9 @@ const cache = new Map<string, CompiledFlow>();
 
 export async function jevy<T = unknown>(source: string, input: unknown, options: RunOptions & { policy?: CompilePolicy }): Promise<JevyResult<T>> {
   // A priced override must not reuse an artifact verified under a different model or policy.
-  const adapterModel = options.adapter.defaultModel;
-  const chatModel = options.escalation ? options.escalation.defaultModel : options.adapter.defaultEscalationModel;
-  const pricing = options.policy?.pricing ? { ...DEFAULT_PRICING, ...options.policy.pricing } : DEFAULT_PRICING;
-  const model = options.model ?? (adapterModel && findRate(pricing, adapterModel, "decisions") ? adapterModel : DEFAULT_OPENROUTER_MODEL);
-  const escalationModel = options.escalationModel ?? (chatModel && findRate(pricing, chatModel, "chat") ? chatModel : DEFAULT_CHAT_MODEL);
-  const policy = { model, escalationModel, ...options.policy };
+  const { model, escalationModel } = routes(options, true);
+  const policy = { ...options.policy, model: options.policy?.model ?? model,
+    escalationModel: options.policy?.escalationModel ?? escalationModel };
   const key = options.policy === undefined ? JSON.stringify([source, model, escalationModel]) : undefined;
   let flow = key === undefined ? undefined : cache.get(key);
   if (!flow) {

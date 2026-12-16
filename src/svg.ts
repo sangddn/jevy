@@ -3,7 +3,7 @@
 import type { Expr, Target } from "./ast.js";
 import type { CompiledFlow, CompiledNode, CompiledQuestion } from "./check.js";
 import { evaluate, inputReads, visitExpr } from "./expr.js";
-import type { ExecutionTrace, TraceStep } from "./runtime.js";
+import { prepareInput, type ExecutionTrace, type TraceStep } from "./runtime.js";
 import { describeExpr } from "./trace.js";
 import { fieldType, members, type Type } from "./types.js";
 
@@ -241,7 +241,9 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
       rows = routing.kind === "match"
         ? routing.branches.map((b, i) => ({ edge: b.name, num: String(i + 1), code: JSON.stringify(b.name), dest: resolve(b.value) }))
         : arms(routing.arms);
-      if (node.uncertain) specials.push({ edge: "on uncertain", num: "", code: "on uncertain", dest: resolve(node.uncertain) });
+      if (node.uncertain && routing.kind === "route" && routing.uncertainAfter !== undefined)
+        rows.splice(routing.uncertainAfter, 0, { edge: "on uncertain", num: "", code: "on uncertain", dest: resolve(node.uncertain) });
+      else if (node.uncertain) specials.push({ edge: "on uncertain", num: "", code: "on uncertain", dest: resolve(node.uncertain) });
       if (node.error) specials.push({ edge: "on error", num: "", code: "on error", dest: resolve(node.error) });
     }
     const step = steps.get(name);
@@ -253,6 +255,11 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
 
   const input = options.input;
   const hasInput = input !== undefined;
+  // A diagram may have partial sample input. Only run selectors for a
+  // validated, in-budget snapshot, just as the interpreter does.
+  let scope;
+  try { scope = hasInput && flow.scans ? prepareInput(flow, input) : { input }; }
+  catch { scope = undefined; }
   const models = groups.filter(g => g.node.kind === "judge" || g.node.kind === "escalate");
   const projections: Projection[] = [];
   const sent = new Set<string>();
@@ -264,7 +271,7 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
       inputReads(expr, path => { sent.add(path); });
       let value: unknown, known = false;
       if (hasInput) {
-        try { value = evaluate(expr, { input }); known = true; } catch { known = false; }
+        try { if (scope) { value = evaluate(expr, scope); known = true; } } catch { known = false; }
       } else {
         const projected = (g.step && "projection" in g.step ? g.step.projection : []).find(p => p.name === name);
         if (projected && "value" in projected) { value = projected.value; known = true; }
@@ -274,7 +281,10 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
     }
   }
 
-  const facts: Fact[] = [];
+  const facts: Fact[] = (flow.bindings ?? []).map(b => ({
+    path: b.name, name: "let " + b.name + " = " + describeExpr(b.value),
+    value: scope?.bindings?.get(b.name) == null ? "no match" : "matched", known: !!scope?.bindings,
+  }));
   const tests = groups.flatMap(g => g.rows.map(r => r.test).filter((t): t is Expr => t !== undefined));
   for (const test of tests) inputReads(test, path => {
     if (path === "input" || sent.has(path) || facts.some(f => f.path === path)) return;

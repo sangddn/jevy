@@ -6,6 +6,7 @@ const catalog = [
   ["inbox-triage", "InboxTriage", "inbox", "interrupt"],
   ["pr-review-gate", "PrReviewGate", "pr", "auto_approve"],
   ["pager-router", "PagerRouter", "pager", "roll_back"],
+  ["completion-gate", "CompletionGate", "completion", "pass"],
   ["claim-review", "ClaimReview", "claim", "instant_approve"],
 ] as const;
 

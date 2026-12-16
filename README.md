@@ -99,6 +99,18 @@ Four small zero-dependency adapters are included out of the box (`{ apiKey, mode
 
 Flows can declare multimodal inputs (`image`, `audio`, `video`, `pdf`) and project them straight into `state: [...]`. If a flow sends a modality a provider doesn't accept, the adapter fails closed (`unsupported_media`) before making an HTTP request and routes to `on error`.
 
+## Completion gates in 0.4
+
+Open the [Completion Gate playground](https://sangbox.com/jevy?example=completion). Expand a run, change the reviewed head, or switch off the optional change. The local guards update immediately. Try a confident family conflict with an uncertain report to see the ordered handler in action.
+
+[The example](examples/completion-gate.jevy) selects a single witness from a complete, newest-first history. It checks the head and author identity locally, then asks about model families across aliases and fallbacks. It sends the history with short-lived labels to the judge. Use only data cleared for that projection. Its four-row demo budget supports two reviews and two authors. Set a real budget from your complete snapshot size and reject overflow.
+
+```sh
+jevy run examples/completion-gate.jevy --input test/fixtures/completion-input.json --mock test/fixtures/completion-mock.json --trace
+```
+
+The command uses fixtures from this repository. See the [language reference](docs/reference.md) for null proofs, bounded selectors and cost policy, and the [migration notes](CHANGELOG.md) before upgrading a host.
+
 ## CLI and diagrams
 
 ```bash
@@ -126,7 +138,7 @@ cargo add jevy-core   # Rust (sans-IO core)
 
 ## Backends
 
-`.jevy` is a language-agnostic format backed by a 237-case JSON conformance suite (`conformance/`):
+`.jevy` is a language-agnostic format backed by a 283-case JSON conformance suite (`conformance/`):
 
 - **TypeScript** (`src/`): zero-dependency runtime for Node, Bun, Deno, Cloudflare Workers, and browsers.
 - **Rust core** (`crates/jevy-core`): sans-IO compiler, normalizer, and stepping evaluator with bindings for **WASM** (`crates/jevy-wasm`), **Python** (`crates/jevy-python`), and **C / Swift / Go** (`crates/jevy-c`, `crates/jevy-c/include/jevy.h`).
@@ -137,4 +149,5 @@ cargo add jevy-core   # Rust (sans-IO core)
 - [`examples/inbox-triage.jevy`](examples/inbox-triage.jevy) — VIP/no-reply `guard` before a `score` + `bool` judge
 - [`examples/pager-router.jevy`](examples/pager-router.jevy) — on-call routing with local deploy age and tier checks
 - [`examples/pr-review-gate.jevy`](examples/pr-review-gate.jevy) — path/size guard + `choice` test-adequacy check
+- [`examples/completion-gate.jevy`](examples/completion-gate.jevy) — raw run history, optional nested records and a priority failure before `on uncertain`
 - [`examples/claim-review.jevy`](examples/claim-review.jevy) — multimodal damage photo (`image?`) + invoice (`pdf?`) with local claim-amount rules

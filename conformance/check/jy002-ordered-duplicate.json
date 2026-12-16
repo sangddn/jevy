@@ -1,0 +1,21 @@
+{
+  "description": "Reject two handler positions",
+  "source": "flow Ordered 1.0.0 {}\ninput { x: string }\noutput: boolean\nstart -> choose\njudge choose {\n  state: [input.x]\n  min_confidence: 0.6\n  high: bool { ask: \"Block?\" }\n  low: bool { ask: \"Enough?\" }\n  on uncertain -> return false on error -> return false\n  route {\n    when high or low -> return true\n    on uncertain -> return false\n    else -> return false\n  }\n}",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY002",
+        "severity": "error",
+        "span": {
+          "line": 13,
+          "col": 5,
+          "endLine": 13,
+          "endCol": 7
+        },
+        "message": "Expected \"else\", found \"on\""
+      }
+    ],
+    "analysis": null
+  }
+}

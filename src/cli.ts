@@ -10,13 +10,14 @@ import {
 const { cli, extension } = JEVY_META;
 const fileArg = `<flow${extension}>`;
 const usage = `Usage:
-  ${cli} check ${fileArg} [more files] [--model ID]
+  ${cli} check ${fileArg} [more files] [--model ID] [--max-scan-items N]
   ${cli} graph ${fileArg} [more files]
   ${cli} run   ${fileArg} --input in.json [--mock script.json | --provider openrouter|openai|gemini]
                 [--model ID] [--trace | --trace-state]
   ${cli} render ${fileArg} [--input in.json] [--trace trace.json | --mock script.json]
                 [--layout wide|tall] [-o|--out flow.svg]
 
+All commands accept --max-scan-items N to bound each scanned input array.
 Output is JSON on stdout. --trace writes a readable receipt on stderr.
 --trace-state also shows projected values. render writes an SVG diagram (stdout unless -o):
 the flow alone, or one run from --input with a recorded --trace or a --mock answer script.
@@ -37,8 +38,15 @@ function hostedAdapter(provider: string): JudgmentAdapter {
 
 async function main(args: string[]): Promise<number> {
   const [command, ...rest] = args;
+  let maxScanItems: number | undefined;
+  const scanFlag = rest.indexOf("--max-scan-items");
+  if (scanFlag !== -1 && (rest.indexOf("--") === -1 || scanFlag < rest.indexOf("--"))) {
+    maxScanItems = Number(rest[scanFlag + 1]);
+    if (!Number.isSafeInteger(maxScanItems) || maxScanItems <= 0) throw new Error("Expected a positive --max-scan-items N");
+    rest.splice(scanFlag, 2);
+  }
   if (command === "--help" || command === "-h") { console.log(usage); return 0; }
-  if (command === "render") return render(rest);
+  if (command === "render") return render(rest, maxScanItems);
   if (command !== "check" && command !== "graph" && command !== "run") throw new Error(usage);
   const positionals: string[] = [];
   const values: { input?: string; mock?: string; provider?: string; model?: string; trace?: boolean; includeState?: boolean } = {};
@@ -67,7 +75,7 @@ async function main(args: string[]): Promise<number> {
   for (const file of positionals) {
     const source = await readFile(file, "utf8");
     if (command === "check") {
-      const result = checkFlow(source, { model: values.model });
+      const result = checkFlow(source, { maxScanItems, model: values.model });
       for (const diagnostic of result.diagnostics) console.error(`${file}:${formatDiagnostic(diagnostic, source)}`);
       if (!result.ok) { status = 1; continue; }
       const { worstCaseCostUsd, worstCaseLatencyMs, ...analysis } = result.analysis!;
@@ -83,7 +91,8 @@ async function main(args: string[]): Promise<number> {
       if (!values.input) throw new Error("run requires --input <file>");
       adapter = values.mock ? mockAdapter(await jsonFile(values.mock) as MockScript) : hostedAdapter(values.provider ?? "openrouter");
     }
-    const result = compileFlow(source, { model: values.model ?? (values.mock ? undefined : adapter?.defaultModel) });
+    const result = compileFlow(source, { maxScanItems, model: values.model ?? (values.mock ? undefined : adapter?.defaultModel),
+      escalationModel: values.mock ? undefined : adapter?.defaultEscalationModel });
     if (!result.ok) {
       for (const diagnostic of result.diagnostics) console.error(`${file}:${formatDiagnostic(diagnostic, source)}`);
       status = 1;
@@ -102,7 +111,7 @@ async function main(args: string[]): Promise<number> {
   return status;
 }
 
-async function render(args: string[]): Promise<number> {
+async function render(args: string[], maxScanItems?: number): Promise<number> {
   const values: { input?: string; trace?: string; mock?: string; layout?: string; out?: string } = {};
   const positionals: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -120,7 +129,7 @@ async function render(args: string[]): Promise<number> {
   if (values.layout && values.layout !== "wide" && values.layout !== "tall") throw new Error("Expected --layout wide or tall");
   const [file] = positionals;
   const source = await readFile(file, "utf8");
-  const result = compileFlow(source);
+  const result = compileFlow(source, { maxScanItems });
   if (!result.ok) {
     for (const diagnostic of result.diagnostics) console.error(`${file}:${formatDiagnostic(diagnostic, source)}`);
     return 1;

@@ -1,7 +1,7 @@
 // The playground: edit a flow on the left, play with its diagram on the right. Every value on the diagram is
 // a control and re-routes locally on each change; Cmd+Enter runs live with your provider key saved locally.
 import {
-  compileFlow, formatDiagnostic, formatTrace, geminiAdapter, mockAdapter, openAIAdapter, openRouterAdapter,
+  compileFlow, formatDiagnostic, formatTrace, geminiAdapter, jevy, mockAdapter, openAIAdapter, openRouterAdapter,
   renderFlowSvg, runFlow, type CompiledFlow, type CompiledQuestion, type Diagnostic, type ExecutionTrace,
   type JudgmentAdapter, type MockAnswer, type MockScript,
 } from "../src/index.js";
@@ -247,8 +247,8 @@ async function preview(state: State): Promise<{ trace?: ExecutionTrace; error?: 
     judge[node.name] = Object.fromEntries(node.questions.map(q => [q.name, answerFor(state, node.name, q)]));
   const mock = mockAdapter({ judge, usage: { inputTokens: 0, outputTokens: 0, cost: 0 } });
   const adapter: JudgmentAdapter = {
-    provider: "local", defaultModel: "local",
-    async judge(req) { return { ...await mock.judge(req), provider: "local", model: "local" }; },
+    provider: "local", defaultModel: flow.pricedModels ? undefined : "local",
+    async judge(req) { return { ...await mock.judge(req), provider: "local", model: req.model ?? "local" }; },
   };
   try { return { trace: (await runFlow(flow, state.input, { adapter })).trace }; }
   catch (error) { return { error: (error as Error).message }; }
@@ -286,7 +286,10 @@ export function mount(builtInExamples: Example[]) {
     return st;
   };
 
-  let active = stateFor(savedWs.activeId && allExamples().some(e => e.id === savedWs.activeId) ? savedWs.activeId : builtInExamples[0].id);
+  const params = new URLSearchParams(location.search);
+  const linked = builtInExamples.find(ex => ex.id === params.get("example"));
+  const restored = allExamples().find(ex => ex.id === savedWs.activeId);
+  let active = stateFor((linked ?? restored ?? builtInExamples[0]).id);
   const savedChoice = Number(loadStorage<number>(PROVIDER_KEY, 0));
   let choice = Number.isInteger(savedChoice) && savedChoice >= 0 && savedChoice < MODELS.length ? savedChoice : 0;
   let apiKey = loadApiKey(MODELS[choice].provider);
@@ -498,7 +501,7 @@ export function mount(builtInExamples: Example[]) {
     const adapter = provider === "openrouter" ? openRouterAdapter(options)
       : provider === "openai" ? openAIAdapter(options) : geminiAdapter(options);
     try {
-      const result = await runFlow(state.flow, state.input, { adapter, model, signal: controller.signal });
+      const result = await jevy(state.source, state.input, { adapter, model, signal: controller.signal });
       if (!controller.signal.aborted) { state.live = result.trace; adoptAnswers(state, result.trace); persistWorkspace(); board.replay(); }
     } catch (error) {
       if (!controller.signal.aborted) state.liveError = (error as Error).message;
@@ -884,7 +887,6 @@ export function mount(builtInExamples: Example[]) {
   });
 
   // ── Show / hide the code pane (HUD toggle, ⌘\ / Ctrl+\, ?code=0; ?chrome=0 hides the bar and HUD) ──
-  const params = new URLSearchParams(location.search);
   const off = (v: string | null) => v !== null && /^(0|false|off|no)$/i.test(v);
   const clean = params.get("clean") !== null && !off(params.get("clean"));
   if (clean || off(params.get("chrome"))) document.documentElement.classList.add("chrome-off");

@@ -40,7 +40,7 @@ async function emit(dir, name, value) {
 // Shared sources, mirroring test/support.ts so fixtures track the reference test suite.
 const catalog = [
   ["support-triage", "support"], ["inbox-triage", "inbox"], ["pr-review-gate", "pr"], ["pager-router", "pager"],
-  ["claim-review", "claim"],
+  ["claim-review", "claim"], ["completion-gate", "completion"],
 ];
 const examples = Object.fromEntries(await Promise.all(catalog.map(async ([file, prefix]) => [file, {
   file, source: await read(`examples/${file}.jevy`),
@@ -327,6 +327,62 @@ check("jy202-media-any-in", "any_in cannot compare media", mediaGuard("any_in(in
 check("jy202-media-len", "len counts media lists, not one media value", mediaGuard("len(input.photos) > 0 and len(input.photo) > 0"));
 check("jy202-media-optional-field", "Optional media reports that media has no fields before narrowing", mediaGuard('input.photo.url == "x"'));
 
+const completion = examples["completion-gate"];
+const selection = `flow Rows 1.0.0 { max_scan_items: 3 }
+input { rows: { id: number, info: { tag: string }? }[], wanted: number }
+output: boolean
+let found = first(input.rows, r => r.id == input.wanted)
+start -> find
+guard find {
+  when null == found or not (found.info != null) -> return false
+  else -> compare
+}
+leaf compare { return any(input.rows, r => r.id != found.id and r.info != null and r.info.tag == found.info.tag) }`;
+const unbounded = selection.replace("max_scan_items: 3", "");
+check("rows-policy", "Policy supplies the traversal limit", unbounded, { maxScanItems: 5 });
+check("rows-tighter", "Tighter policy wins", selection, { maxScanItems: 1 });
+check("jy405-no-bound", "No implicit scan limit", unbounded);
+check("jy405-overflow", "Reject unsafe total visit counts", unbounded, { maxScanItems: Number.MAX_SAFE_INTEGER });
+check("jy008-policy-bound", "Reject fractional bounds", selection, { maxScanItems: 1.5 });
+check("jy202-nested-scan", "Cannot nest any in first", selection.replace("r.id == input.wanted", "any(input.rows, s => s.id == r.id)"));
+check("jy201-shadow-scan", "Cannot shadow a selector", selection.replace("any(input.rows, r", "any(input.rows, found"));
+check("jy202-row-body", "Require a boolean", selection.replace("r.id == input.wanted", "r.id"));
+check("jy202-row-source", "Require an array", selection.replace("first(input.rows", "first(input.wanted"));
+check("jy203-optional-list", "Optional source needs proof", selection.replace("}[], wanted", "}[]?, wanted"));
+check("jy202-row-membership", "No hidden nested scans", selection.replace("r.id == input.wanted", "r in input.rows"));
+const diamondFacts = `flow Facts 1.0.0 {}
+input { item: { value: string }?, flag: boolean }
+output: string
+start -> split
+leaf end { return input.item.value }
+guard split { when input.flag -> left else -> right }
+guard left { when input.item != null -> end else -> return "none" }
+guard right { when null == input.item -> return "none" else -> end }`;
+check("facts-diamond", "Join uses facts from every predecessor", diamondFacts);
+check("jy203-diamond", "One unsafe edge drops the proof", diamondFacts.replace("null == input.item", "input.flag"));
+check("jy203-same-destination", "Parallel edges stay distinct", diamondFacts.replace('-> end else -> return "none"', '-> end else -> end'));
+check("jy203-and-false", "A failed conjunction proves no presence", diamondFacts.replace("null == input.item", "null == input.item and input.flag"));
+const ordered = `flow Ordered 1.0.0 {}
+input { x: string }
+output: boolean
+start -> choose
+judge choose {
+  state: [input.x]
+  min_confidence: 0.6
+  high: bool { ask: "Block?" }
+  low: bool { ask: "Enough?" }
+  on error -> return false
+  route {
+    when high or low -> return true
+    on uncertain -> return false
+    else -> return false
+  }
+}`;
+check("jy106-ordered-no-error", "Require on error", ordered.replace("on error -> return false", ""));
+check("jy002-ordered-duplicate", "Reject two handler positions", ordered.replace("on error", "on uncertain -> return false on error"));
+check("jy002-ordered-first", "Require an earlier arm", ordered.replace("when high or low -> return true", ""));
+check("jy403-capped-host", "Capped route needs pricing", ordered, { maxCostUsd: 1, model: "unknown" });
+
 for (const { name, description, source, policy } of checks) {
   const expected = plain(policy === undefined ? checkFlow(source) : checkFlow(source, policy));
   await emit("check", name, { description, source, ...(policy === undefined ? {} : { policy }), expected });
@@ -445,6 +501,22 @@ async function evalCase(source, name, input, script, options = {}) {
 }
 
 const evalFiles = [];
+const [review, author] = completion.input.runs;
+const judgePair = (a, b) => ({ judge: { independence: { different_family: bool(a), substantive: bool(b) } } });
+evalFiles.push(["completion-gate", completion.source, [
+  ["complete history", {}, completion.script],
+  ["no change", { change: null }, {}],
+  ["empty", { runs: [] }, {}],
+  ["no authorship", { runs: [review] }, {}],
+  ["same actor last", { runs: [review, author, { ...author, actor: review.actor }] }, {}],
+  ["old pass cannot rescue newest", { runs: [{ ...review, review: { ...review.review, head: "old" } }, review, author] }, {}],
+  ["oversize before local return", { change: null, runs: [review, author, author, author, author] }, {}],
+  ["early failure outranks later uncertainty", {}, judgePair(0.02, 0.5)],
+  ["unknown high priority blocks", {}, judgePair(0.51, 0.01)],
+  ["handler catches unread low", {}, judgePair(0.99, 0.52)],
+  ["malformed beats known failure", {}, { judge: { independence: { different_family: bool(0.01) } } }],
+  ["explicit refusal", {}, { judge: { independence: { different_family: bool(0.01), substantive: refusal } } }],
+]]);
 const support = examples["support-triage"], inbox = examples["inbox-triage"], pr = examples["pr-review-gate"], pager = examples["pager-router"];
 const supportAnswers = support.script.judge.ticket;
 const pagerAnswers = pager.script.judge.read_alert;
@@ -550,7 +622,57 @@ const escalationFlow = simple.replace('  on error', '  on uncertain -> second_pa
 const scalarFlow = scalarSource.replace("  on error", "  on uncertain -> second_pass\n  on error")
   .replace('right: "Right" } }', 'right: "Right" } min_confidence: 0.75 }')
   + 'escalate second_pass { state: [input.x] ask: "Try again." returns: output on error -> return "human" }\n';
+const pair = (a, b) => ({ judge: { choose: { high: bool(a), low: bool(b) } } });
+const row = (id, tag) => ({ id, info: tag ? { tag } : null });
+// The host bound this route during checking. A different runtime option must
+// stop the traversal before the adapter can receive even the first request.
+const capped = ordered.replace("1.0.0 {}", "1.0.0 { max_cost_usd: 1 }");
+await emit("eval", "edge-model-mismatch", {
+  description: "Capped host route is immutable", source: capped,
+  options: { policy: { model: "typesafe/jev-1.14" } },
+  cases: [await evalCase(capped, "recompile after a route change", { x: "" }, {}, { model: "gemini-decision-1" })],
+});
+const selectedMedia = `flow Evidence 1.0.0 { max_scan_items: 2 }
+input { files: { keep: boolean, photo: image? }[] }
+output: boolean
+let chosen = first(input.files, f => f.keep)
+start -> ready
+guard ready {
+  when chosen == null or chosen.photo == null -> return false
+  else -> inspect
+}
+judge inspect {
+  state: { evidence: { photo: chosen.photo }, other: any(input.files, f => not f.keep) }
+  ok: bool { ask: "Usable?" }
+  on error -> return false
+  route { when ok -> return true else -> return false }
+}`;
 const edges = [
+  ["selected-media", selectedMedia, [
+    ["selected media retains its shape", { files: [{ keep: false, photo: null }, { keep: true, photo: { data: PNG, mimeType: "image/png" } }] },
+      { judge: { inspect: { ok: bool(0.95) } } }, { includeState: true }],
+  ]],
+  ["scans", selection, [
+    ["no match", { rows: [], wanted: 2 }, {}],
+    ["null subrecord", { rows: [row(1), row(2)], wanted: 2 }, {}],
+    ["last match", { rows: [row(1, "a"), row(2), row(3, "a")], wanted: 3 }, {}],
+    ["no independent witness", { rows: [row(1, "a"), row(2, "b")], wanted: 1 }, {}],
+  ]],
+  ["ordered", ordered, [
+    ["short circuit", { x: "" }, pair(0.99, 0.51)],
+    ["unresolved left", { x: "" }, pair(0.51, 0.99)],
+    ["unresolved right", { x: "" }, pair(0.01, 0.51)],
+    ["both confident", { x: "" }, pair(0.01, 0.99)],
+  ]],
+  ["ordered-return", ordered.replace("high or low -> return true", "high -> return low"), [
+    ["low value in inline return", { x: "" }, pair(0.99, 0.51)],
+  ]],
+  ["ordered-default", ordered.replace('ask: "Enough?"', 'ask: "Enough?" default: true'), [
+    ["explicit default", { x: "" }, pair(0.01, 0.51)],
+  ]],
+  ["ordered-metric", ordered.replace("high or low", "low.confidence > 0.1 or high"), [
+    ["low value metric", { x: "" }, pair(0.99, 0.6)],
+  ]],
   ["match-choice", simple, [
     ["left", { x: "a" }, { judge: { choose: { result: choiceAnswer("left") } } }],
     ["right", { x: "a" }, { judge: { choose: { result: choiceAnswer("right") } } }],

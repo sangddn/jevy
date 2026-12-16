@@ -26,6 +26,42 @@ exports[`'ClaimReview' runs against its public fixture and renders its flowchart
 "
 `;
 
+exports[`'CompletionGate' runs against its public fixture and renders its flowchart 1`] = `
+"flowchart TD
+  entry(["start"])
+  entry --> n0
+  n0{"facts"}
+  n0r0(("return not_applicable"))
+  n0 -->|"when 1"| n0r0
+  n0r1(("return rework"))
+  n0 -->|"when 2"| n0r1
+  n0r2(("return rework"))
+  n0 -->|"when 3"| n0r2
+  n0r3(("return rework"))
+  n0 -->|"when 4"| n0r3
+  n0r4(("return rework"))
+  n0 -->|"when 5"| n0r4
+  n0r5(("return needs_human"))
+  n0 -->|"when 6"| n0r5
+  n0r6(("return needs_human"))
+  n0 -->|"when 7"| n0r6
+  n0r7(("return rework"))
+  n0 -->|"when 8"| n0r7
+  n0 -->|"else"| n1
+  n1(["independence"])
+  n1r0(("return needs_human"))
+  n1 -->|"on error"| n1r0
+  n1r1(("return rework"))
+  n1 -->|"when 1"| n1r1
+  n1r2(("return needs_human"))
+  n1 -->|"on uncertain"| n1r2
+  n1r3(("return rework"))
+  n1 -->|"when 2"| n1r3
+  n1r4(("return pass"))
+  n1 -->|"else"| n1r4
+"
+`;
+
 exports[`'InboxTriage' runs against its public fixture and renders its flowchart 1`] = `
 "flowchart TD
   entry(["start"])

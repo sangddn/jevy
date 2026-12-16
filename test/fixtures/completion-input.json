@@ -1,0 +1,33 @@
+{
+  "change": {
+    "head": "ab12",
+    "green": true,
+    "summary": "Skip duplicate reminder emails on retry."
+  },
+  "runs": [
+    {
+      "actor": "Rae",
+      "role": "review",
+      "finished": true,
+      "models": [
+        "north/cedar-2"
+      ],
+      "review": {
+        "head": "ab12",
+        "files_read": 3,
+        "blocking": 0,
+        "report": "The outbox key includes the reminder ID. The retry test delivers once after two attempts."
+      }
+    },
+    {
+      "actor": "Kit",
+      "role": "author",
+      "finished": true,
+      "models": [
+        "south/maple-1",
+        "west/maple-2"
+      ],
+      "review": null
+    }
+  ]
+}

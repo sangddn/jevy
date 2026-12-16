@@ -442,6 +442,45 @@ button { cursor: pointer; }
 .dice.roll svg { animation: roll 0.5s cubic-bezier(0.3, 1.4, 0.5, 1); }
 @keyframes roll { from { transform: rotate(-200deg) scale(0.8); } }
 
+/* Keep fields clear of the floating controls while navigating by keyboard. */
+.record-fields :is(input, button, textarea, select) { scroll-margin-block: 64px; }
+.record-fields .ltxt.tree-text, .tree-panel .ltxt.tree-text { field-sizing: content; height: auto; min-height: 30px; max-height: 10em; resize: vertical;
+  padding-block: 5px; line-height: 1.45; overflow-wrap: anywhere; }
+@supports (field-sizing: content) { .record-fields .ltxt.tree-text, .tree-panel .ltxt.tree-text { resize: none; } }
+
+/* Nested inputs reuse the board's scalar controls and code typography. */
+.record-fields, .tree-option, .tree-list, .tree-items { width: 100%; min-width: 0; display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr); }
+.record-fields { border-left: 2px solid var(--hair); padding-left: 10px; }
+.record-fields:focus-within { border-color: var(--focus); }
+.tree-field, .tree-head { display: flex; align-items: center; min-width: 0; justify-content: space-between; gap: 6px; }
+.tree-field.wide { flex-direction: column; align-items: stretch; gap: 4px; }
+.tree-field > * { max-width: 100%; }
+.tree-key, .tree-index, .tree-count { font: 460 11.5px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.tree-head { gap: 3px; }
+.tree-action { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border: 0;
+  border-radius: 5px; padding: 4px 7px; min-height: 26px; background: var(--wash); color: var(--muted); font: 550 12px var(--sans); }
+.tree-action:hover { color: var(--ink); background: var(--hair); }
+.tree-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.tree-presence { justify-self: start; gap: 6px; font-size: 11px; }
+.tree-presence::before { content: ""; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--faint); }
+.tree-presence[aria-checked="true"]::before { background: var(--on); box-shadow: none; }
+.tree-row { border: 1px solid var(--hair); border-radius: 8px; padding: 4px; min-width: 0; }
+.tree-row .tree-action { background: transparent; min-width: 24px; }
+.tree-row .tree-action:hover { background: var(--wash); }
+.tree-remove { font-size: 16px; }
+.tree-remove:hover { color: var(--err); }
+.tree-toggle { flex: 1; justify-content: flex-start; gap: 8px; padding-left: 5px; }
+.tree-toggle::before { content: ""; width: 6px; height: 6px; border: solid var(--faint); border-width: 0 1.5px 1.5px 0;
+  flex: none; transform: rotate(-45deg); }
+.tree-toggle[aria-expanded="true"]::before { transform: rotate(45deg) translateY(-1px); }
+.tree-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink); }
+.tree-panel { padding: 7px 6px 6px; }
+.tree-panel .record-fields { padding-left: 0; border-left: 0; }
+.tree-panel .tree-optional .record-fields { border-left: 2px solid var(--hair); padding-left: 9px; }
+.selector { padding: 11px 14px; }
+.selector-code { font: 450 12px/1.65 var(--mono); overflow-wrap: anywhere; }
+.selector-code .kw { color: var(--accent-ink); }
+
 /* LOCAL: clean dashed card, uniform fact padding, simple standard text inputs */
 .card.local {
   background: var(--local); box-shadow: none; border: 1px dashed rgba(17, 17, 24, 0.2);

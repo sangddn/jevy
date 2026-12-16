@@ -9,6 +9,7 @@ flow <Name> <MAJOR.MINOR.PATCH> { <header-entries> }
 [type <Alias> = <TypeExpr>]*
 input  { <fields> }
 output: <TypeExpr>   // or record shorthand: output { <fields> }
+[let <name> = first(input.<path>, <row> => <predicate>)]*
 start -> <node-name>
 <node>+
 ```
@@ -23,7 +24,8 @@ Comments start with `//`. Commas between list entries are optional. String liter
 | `escalate_model` | `string` | Default model ID for `escalate` nodes |
 | `max_calls` | positive integer | Static worst-case model-call cap (`JY401`) |
 | `max_cost_usd` | positive number | Static worst-case reference-cost cap (`JY402`) |
-| `max_state_tokens` | positive integer | State size cap (`JY403`) |
+| `max_state_tokens` | positive integer | Oversize projected state raises `state_too_large` before a call |
+| `max_scan_items` | positive safe integer | Maximum length of each array used by `any` or `first` |
 | `data_collection` | `deny` \| `allow` | Enforced by adapters; `deny` fails closed if a provider cannot honor it |
 
 ## 2. Type System
@@ -42,6 +44,31 @@ Media types (`image`, `audio`, `video`, `pdf`) are opaque input/state values: th
 
 Optional values (`T?`) cannot be ordered (`<`, `<=`, `>`, `>=`), dereferenced (`.field`), or tested for membership without narrowing (`x != null`) or coalescing (`x ?? fallback`) (`JY203`).
 
+The checker tracks non-null paths through `not`, short-circuit `and` and `or`, and both operand orders of comparisons with `null`. A matching arm receives the true facts. Later arms and `else` inherit the false facts. On a jump, immutable input and selector facts survive. A join keeps only facts shared by **every** incoming edge, even two arms from one node. Error and uncertainty handlers start with the facts known on entry to the node. Questions, escalation answers and row variables stay local. Adapter state is detached from the checked snapshot.
+
+### Selecting one record
+
+```jevy
+flow Review 1.0.0 { max_scan_items: 2 }
+input { runs: { actor: string, finished: boolean }[] }
+output: boolean
+let latest = first(input.runs, r => r.finished)
+start -> verify
+guard verify {
+  when latest == null -> return false
+  else -> compare
+}
+leaf compare { return any(input.runs, r => r.actor != latest.actor) }
+```
+
+This example accepts two rows. Pick a limit that accommodates a complete snapshot. `first` selects the first matching element in input order and returns `null` if none matches. The host supplies ordering and completeness. For a freshness policy, select the latest finished review **before** testing its revision. Otherwise an older review might win. Selectors are evaluated once after validation, may read only input and their row, and cannot reference each other. Place them between `output` and `start`.
+
+`any` stops at the first match and returns false for an empty array. Both forms require a non-null input array path and a non-null boolean predicate. The row is lexical. Use scalar comparisons, null tests and scalar membership in literal lists. Nested scans, `any_in` inside a scan, row shadowing, and deep comparisons are rejected. There are no general lambdas, effectful callbacks or model calls inside predicates.
+
+Supply a positive safe integer through `max_scan_items`, host policy `maxScanItems` or CLI `--max-scan-items N`. The smallest limit wins. Every referenced array is checked against that limit before selectors or routing, including branches that could exit early. An oversized array fails input validation at its path. Nothing is truncated.
+
+`analysis.maxPredicateVisits` adds one limit per selector and per syntactic scan at a node, summed along the longest such path. It conservatively counts mutually exclusive inline returns at the same node. It bounds predicate evaluations per traversal. Input validation, bytes, string work, existing list operations and replay of JSON session prefixes are separate costs. Flows without scans omit the field.
+
 ## 3. Nodes
 
 ### `guard <name>`
@@ -58,6 +85,22 @@ Makes one System-1 / decision-model call over projected `state:` and routes on t
   - `score { ask: "..." levels ["...", "..."] [min_confidence: ...] [min_margin: ...] [default: 0] }` *(at least 2 levels; OpenAI Luna caps at 10, `JY502`)*
 - Failure handlers: `on uncertain -> <target>` and `on error -> <target>`.
 - Routing: either ordered `route { when <expr> -> <target> ... else -> <target> }` or exhaustive `match <choice_question> { opt -> <target> ... }`.
+
+#### Ordered uncertainty
+
+An outer `on uncertain` takes priority over all routes, including `match`. To check a higher-priority rule first, put one handler inside `route` after at least one `when` and before `else`. Keep a separate `on error`. The two uncertainty placements are mutually exclusive.
+
+```jevy
+on error -> return "needs_human"
+route {
+  when blocked -> return "rework"
+  on uncertain -> return "needs_human"
+  when approved -> return "pass"
+  else -> return "rework"
+}
+```
+
+The entire batch is validated first. Errors, malformed or missing answers and refusals preempt early matches. Cancellation aborts. An earlier true arm wins if its evaluated test and return can be resolved. Reading an uncertain, non-defaulted label or numeric metric immediately takes the handler, even inside an inline return. `true or low` can match while `low or true` stops. `not` and `??` cannot hide uncertainty. A typed default supplies a label. You can inspect `.confident` and `.defaulted` explicitly. On reaching the handler, any remaining unresolved question triggers it. Traces identify the blocking question. Keep approval branches after the handler in a fail-closed gate.
 
 ### `escalate <name>`
 Calls a larger model when a flow explicitly delegates an edge case:
@@ -138,9 +181,16 @@ A question passes its thresholds iff `confidence >= min_confidence` (when set) a
 | `JY302` | error | Host policy requires `data_collection: deny` |
 | `JY401` | error | Worst-case call count exceeds `max_calls` |
 | `JY402` | error | Estimated worst-case cost exceeds `max_cost_usd` |
-| `JY403` / `JY404` | error / warning | Estimated state tokens exceed cap |
+| `JY403` / `JY404` | error / warning | Model lacks valid pricing with / without a USD cap |
+| `JY405` | error | Unbounded scan or unsafe total predicate count |
 | `JY501` | warning | Prompt strings are literal and do not interpolate |
 | `JY502` | warning | Score question has >10 levels (rejected by OpenAI Luna) |
+
+### Model routing and cost
+
+Leave the DSL model unset for host selection. A node pin overrides the flow pin, followed by the host fallback. Judge and escalation routes are independent. Uncapped compilation may estimate against a reference rate and warn with `JY404`. A USD cap from the header or `maxCostUsd` requires known pricing. Bind the model and its rate together in the compile policy. TypeScript `jevy()` and the JSON bindings infer missing policy models from the run options. TypeScript also considers adapter defaults.
+
+With a USD cap, the compiled fallback is sent even when runtime options omit a model. A conflicting option or adapter default on an unpinned node stops the whole run with `model_mismatch` before the first request. A conflicting reported model also stops execution. Use the same concrete model ID for checking, routing and receipts. Recompile when routing changes. Uncapped `runFlow` retains late binding. Provider selection, rate freshness, retries, actual spend and enforcement of provider retention settings remain the host's responsibility. A custom adapter must honor the request and report the actual model. `requireZeroRetention` rejects flows that opt into `allow`. Projected content still goes to the chosen provider.
 
 ## 7. Adapters
 
@@ -156,6 +206,8 @@ Every hosted adapter accepts `{ apiKey, model?, baseUrl?, fetch?, timeoutMs? }`:
 Unsupported modalities fail closed with `AdapterError("unsupported_media")` before any HTTP request, routing to `on error` without counting a call.
 
 ## 8. CLI
+
+All four commands accept `--max-scan-items N`.
 
 ```bash
 jevy check  <flow.jevy> [more files] [--model ID]

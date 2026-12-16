@@ -68,13 +68,16 @@ pub fn normalize_json(raw_json: Option<&str>, question_json: &str) -> String {
 fn replay(session: &Value) -> Step {
     let source = get(session, "source").and_then(Value::as_str).unwrap_or_default();
     let options = get(session, "options").cloned().unwrap_or(Value::Null);
-    let policy = get(&options, "policy").map(CompilePolicy::from_json).unwrap_or_default();
+    let mut policy = get(&options, "policy").map(CompilePolicy::from_json).unwrap_or_default();
+    let options = SessionOptions::from_json(&options);
+    policy.model = policy.model.or_else(|| options.model.clone());
+    policy.escalation_model = policy.escalation_model.or_else(|| options.escalation_model.clone());
     let flow = match crate::compile(source, &policy) {
         Ok(flow) => flow,
         Err(diagnostics) => return Step::Failed(EvalError::Compile { diagnostics }),
     };
     let input = get(session, "input").cloned().unwrap_or(Value::Null);
-    let mut run = Session::new(flow, &input, SessionOptions::from_json(&options));
+    let mut run = Session::new(flow, &input, options);
     let mut step = run.step();
     for response in get(session, "responses").and_then(Value::as_array).into_iter().flatten() {
         step = run.supply_json(response);

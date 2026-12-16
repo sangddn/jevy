@@ -14,9 +14,10 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from . import _jevy
 
-__all__ = ["FlowError", "check", "parse", "normalize", "run", "__version__"]
+__all__ = ["FlowError", "check", "parse", "normalize", "run", "MISSING", "__version__"]
 __version__: str = _jevy.__version__
 Json = Dict[str, Any]
+MISSING = object()
 
 
 class FlowError(Exception):
@@ -48,7 +49,8 @@ def parse(source: str) -> Json:
 
 
 def normalize(raw: Any, question: Json) -> Json:
-    return _call(_jevy.normalize_json, _dump(raw), json.dumps(question))
+    """Use MISSING for an omitted answer. None is an explicit JSON null."""
+    return _call(_jevy.normalize_json, None if raw is MISSING else json.dumps(raw), json.dumps(question))
 
 
 def run(source: str, input: Json, adapter: Any, **options: Any) -> Tuple[Any, Json]:

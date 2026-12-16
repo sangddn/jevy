@@ -3,6 +3,7 @@
 import type { MockAnswer } from "../src/adapters/mock.js";
 import type { Expr, Target } from "../src/ast.js";
 import type { CompiledFlow, CompiledNode, CompiledQuestion } from "../src/check.js";
+import { isRecord } from "../src/data.js";
 import type { Span } from "../src/diagnostics.js";
 import { inputReads, visitExpr } from "../src/expr.js";
 import { normalize, passesThresholds } from "../src/normalize.js";
@@ -129,7 +130,9 @@ function shape(flow: CompiledFlow) {
           refs: new Set([routing.question.name]),
         }))
         : arms(routing.arms);
-      if (node.uncertain) specials.push({ edge: "on uncertain", kind: "special", exprCode: "on uncertain", dest: resolve(node.uncertain), span: node.uncertain.span, refs: new Set() });
+      if (node.uncertain && routing.kind === "route" && routing.uncertainAfter !== undefined)
+        rows.splice(routing.uncertainAfter, 0, { edge: "on uncertain", kind: "special", exprCode: "on uncertain", dest: resolve(node.uncertain), span: node.uncertain.span, refs: new Set() });
+      else if (node.uncertain) specials.push({ edge: "on uncertain", kind: "special", exprCode: "on uncertain", dest: resolve(node.uncertain), span: node.uncertain.span, refs: new Set() });
       if (node.error) specials.push({ edge: "on error", kind: "special", exprCode: "on error", dest: resolve(node.error), span: node.error.span, refs: new Set() });
     }
     groups.push({ node, rows, specials });
@@ -161,7 +164,7 @@ function shape(flow: CompiledFlow) {
 // ── Rule code ───────────────────────────────────────────────────────────────
 
 const TOKEN = /"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|<=|>=|==|!=|\?\?|\s+|\S/g;
-const KEYWORDS = new Set(["when", "and", "or", "not", "else", "in", "then", "on", "uncertain", "error"]);
+const KEYWORDS = new Set(["let", "first", "any", "when", "and", "or", "not", "else", "in", "then", "on", "uncertain", "error"]);
 
 function ruleHtml(code: string): string {
   type Tok = { t: string; kind: string };
@@ -413,7 +416,144 @@ function mediaControl(name: string, kind: MediaKind, nullable: boolean, many: bo
   } };
 }
 
-function control(name: string, type: Type, set: (value: unknown) => void): Control {
+// Structural edits create fresh records. Field edits keep controls mounted so
+// the selection, open disclosures, and keyboard focus survive each simulation.
+function initial(type: Type): unknown {
+  if (members(type).some(m => m.kind === "null")) return null;
+  if (type.kind === "union") return initial(type.members[0]);
+  if (type.kind === "record") return Object.fromEntries(type.fields.map(f => [f.name,
+    f.default === undefined ? initial(f.type) : f.default]));
+  if (type.kind === "array") return [];
+  if (type.kind === "literal") return type.value;
+  return type.kind === "number" ? 0 : type.kind === "boolean" ? false : type.kind === "string" ? "" : null;
+}
+
+function action(label: string, text: string, run: () => void) {
+  const button = el("button", "tree-action", text);
+  button.type = "button";
+  button.setAttribute("aria-label", label);
+  button.title = label;
+  button.addEventListener("click", run);
+  return button;
+}
+
+type Setter = (value: unknown) => void;
+function recordControl(name: string, type: Extract<Type, { kind: "record" }>, set: Setter): Control {
+  const box = el("div", "record-fields");
+  box.addEventListener("focusin", event => {
+    if (event.target instanceof HTMLElement && event.target.closest(".record-fields") === box)
+      event.target.scrollIntoView({ block: "nearest" });
+  });
+  let current: Record<string, unknown>;
+  const children = type.fields.map(f => {
+    const child = control(name + "." + f.name, f.type, value => {
+      current = { ...current, [f.name]: value };
+      set(current);
+    });
+    const caption = el("span", "tree-key", f.name);
+    caption.title = typeName(f.type);
+    box.append(el("div", child.wide ? "tree-field wide" : "tree-field", caption, child.el));
+    return { f, child };
+  });
+  return { el: box, wide: true, update(value) {
+    current = isRecord(value) ? value : initial(type) as Record<string, unknown>;
+    for (const { f, child } of children) child.update(current[f.name] === undefined ? f.default : current[f.name]);
+  } };
+}
+
+function listControl(name: string, item: Type, set: Setter): Control {
+  let rows: unknown[] = [];
+  const body = el("div", "tree-items");
+  const count = el("span", "tree-count");
+  const add = action("Add to " + name, "+ Add row", () => {
+    commit([...rows, initial(item)]);
+    const row = controls.at(-1)!;
+    row.panel.hidden = false;
+    row.toggle.setAttribute("aria-expanded", "true");
+    row.toggle.focus();
+  });
+  const box = el("div", "tree-list", el("div", "tree-head", count, add), body);
+  const controls: ReturnType<typeof makeRow>[] = [];
+  function commit(next: unknown[], resetFrom = controls.length) {
+    // An index can acquire a different row on move or removal. Don't carry
+    // a hidden optional value (or a pending file read) over to its new owner.
+    while (controls.length > resetFrom) controls.pop()!.row.remove();
+    update(next);
+    set(next);
+  }
+  function makeRow(index: number) {
+    const path = name + "[" + index + "]";
+    const child = control(path, item, value => {
+      if (controls[index]?.child !== child) return;
+      const next = rows.slice();
+      next[index] = value;
+      commit(next);
+    });
+    const panel = el("div", "tree-panel", child.el);
+    const toggle = action("Toggle " + path, "", () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    });
+    const summary = el("span", "tree-summary");
+    toggle.classList.add("tree-toggle");
+    toggle.append(el("span", "tree-index", String(index + 1)), summary);
+    panel.hidden = true;
+    toggle.setAttribute("aria-expanded", "false");
+    const remove = action("Remove " + path, "×", () => {
+      commit(rows.filter((_, i) => i !== index), index);
+      (controls[index]?.toggle ?? add).focus();
+    });
+    remove.classList.add("tree-remove");
+    const head = el("div", "tree-head", toggle);
+    if (index) head.append(action("Move " + path + " up", "↑", () => {
+      const next = rows.slice();
+      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+      commit(next, index - 1);
+      controls[index - 1].toggle.focus();
+    }));
+    head.append(remove);
+    const row = el("div", "tree-row", head, panel);
+    body.append(row);
+    return { row, panel, toggle, summary, child };
+  }
+  function update(value: unknown) {
+    rows = Array.isArray(value) ? value : [];
+    count.textContent = rows.length + (rows.length === 1 ? " row" : " rows");
+    while (controls.length > rows.length) controls.pop()!.row.remove();
+    rows.forEach((v, i) => {
+      const c = controls[i] ?? (controls[i] = makeRow(i));
+      const label = isRecord(v) ? Object.values(v).filter(p => typeof p === "string" || typeof p === "number")
+        .filter(p => p !== "").slice(0, 2).join(" · ") : String(v ?? "null");
+      c.summary.textContent = label || typeName(item);
+      c.child.update(v);
+    });
+  }
+  return { el: box, wide: true, update };
+}
+
+function optionalControl(name: string, type: Type, set: Setter): Control {
+  let saved = initial(type), present = false;
+  const child = control(name, type, value => { if (present) { saved = value; set(value); } });
+  const toggle = action("Include " + name, "", () => {
+    const next = present ? null : saved;
+    update(next);
+    set(next);
+  });
+  toggle.setAttribute("role", "switch");
+  toggle.classList.add("tree-presence");
+  const panel = el("div", "tree-optional", child.el);
+  const box = el("div", "tree-option", toggle, panel);
+  function update(value: unknown) {
+    present = value != null;
+    toggle.textContent = present ? "Included" : "Null";
+    toggle.setAttribute("aria-checked", String(present));
+    panel.hidden = !present;
+    if (present) { saved = value; child.update(value); }
+  }
+  return { el: box, wide: true, update };
+}
+
+function control(name: string, type: Type, set: Setter): Control {
   const parts = members(type);
   const nullable = parts.some(p => p.kind === "null");
   const rest = parts.filter(p => p.kind !== "null");
@@ -422,6 +562,9 @@ function control(name: string, type: Type, set: (value: unknown) => void): Contr
 
   const media = mediaKindOf(type);
   if (media) return mediaControl(name, media.kind, nullable, media.many, set);
+  if (nullable && only && (only.kind === "array" || only.kind === "record" || only.kind === "boolean" || only.kind === "string"))
+    return optionalControl(name, only, set);
+  if (only?.kind === "record") return recordControl(name, only, set);
   if (rest.length && rest.every(p => p.kind === "literal")) {
     const select = el("select", "lsel");
     select.setAttribute("aria-label", name);
@@ -483,7 +626,8 @@ function control(name: string, type: Type, set: (value: unknown) => void): Contr
     } };
   }
   if (only?.kind === "string") {
-    const input = el("input", "ltxt");
+    const input = name.includes(".") || name.includes("[") ? el("textarea", "ltxt tree-text") : el("input", "ltxt");
+    if (input instanceof HTMLTextAreaElement) input.rows = 1;
     input.autocomplete = "off";
     input.spellcheck = false;
     input.setAttribute("aria-label", name);
@@ -528,6 +672,7 @@ function control(name: string, type: Type, set: (value: unknown) => void): Contr
       if (refocus) add.focus();
     } };
   }
+  if (only?.kind === "array") return listControl(name, only.item, set);
   const input = el("input", "ltxt mono");
   input.spellcheck = false;
   input.setAttribute("aria-label", name);
@@ -868,10 +1013,10 @@ export function createBoard(root: HTMLElement) {
     const card = el("article", "card rules");
     const list = el("ol", "rows");
     const rows = g.rows.map((r, i) => {
-      const badgeLabel = r.kind === "when" ? "WHEN" : r.kind === "else" ? "ELSE" : r.kind === "then" ? "THEN" : "CASE";
+      const badgeLabel = r.kind === "when" ? "WHEN" : r.kind === "else" ? "ELSE" : r.kind === "then" ? "THEN" : r.kind === "special" ? "ON" : "CASE";
       const badge = el("span", `r-kw ${r.kind}`, badgeLabel);
       const expr = el("code", "r-expr");
-      if (r.exprCode) expr.innerHTML = ruleHtml(r.exprCode);
+      if (r.exprCode) expr.innerHTML = ruleHtml(r.kind === "special" ? "uncertain" : r.exprCode);
       else expr.innerHTML = `<span class="kw">${r.kind === "else" ? "otherwise" : "always"}</span>`;
       const stateIcon = el("span", "r-state", icon(CHECK_SVG, 12, "r-chk"));
       const to = el("span", "to", el("span", "arr", "→"), el("span", "dest", r.dest.label));
@@ -940,6 +1085,13 @@ export function createBoard(root: HTMLElement) {
     if (prose.length || !facts.length) { refs.prose = proseCard(prose); inputCards.push(refs.prose); }
     else refs.prose = undefined;
     if (facts.length) { refs.local = localCard(facts); inputCards.push(refs.local); } else refs.local = undefined;
+    for (const binding of flow.bindings ?? []) {
+      const label = el("code", "selector-code");
+      label.innerHTML = ruleHtml("let " + binding.name + " = " + describeExpr(binding.value));
+      const card = el("article", "card selector linkable", label);
+      wireCodeLink(card, binding.span);
+      inputCards.push(card);
+    }
     stages.push({ key: "input", label: "INPUT", cards: inputCards, groups: [] });
     const single = calls.length + guards.length <= 1 || (calls.length === 1 && !guards.length);
     if (guards.length && calls.length) {

@@ -1,0 +1,206 @@
+{
+  "description": "Edge semantics: scans",
+  "source": "flow Rows 1.0.0 { max_scan_items: 3 }\ninput { rows: { id: number, info: { tag: string }? }[], wanted: number }\noutput: boolean\nlet found = first(input.rows, r => r.id == input.wanted)\nstart -> find\nguard find {\n  when null == found or not (found.info != null) -> return false\n  else -> compare\n}\nleaf compare { return any(input.rows, r => r.id != found.id and r.info != null and r.info.tag == found.info.tag) }",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "no match",
+      "input": {
+        "rows": [],
+        "wanted": 2
+      },
+      "responses": {},
+      "expected": {
+        "output": false,
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "find",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when null == found or not found.info != null",
+                  "taken": true
+                }
+              ],
+              "next": "find:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "find",
+              "output": false
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Rows",
+          "flowVersion": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "null subrecord",
+      "input": {
+        "rows": [
+          {
+            "id": 1,
+            "info": null
+          },
+          {
+            "id": 2,
+            "info": null
+          }
+        ],
+        "wanted": 2
+      },
+      "responses": {},
+      "expected": {
+        "output": false,
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "find",
+              "matchedArm": 0,
+              "rules": [
+                {
+                  "text": "when null == found or not found.info != null",
+                  "taken": true
+                }
+              ],
+              "next": "find:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "find",
+              "output": false
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Rows",
+          "flowVersion": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "last match",
+      "input": {
+        "rows": [
+          {
+            "id": 1,
+            "info": {
+              "tag": "a"
+            }
+          },
+          {
+            "id": 2,
+            "info": null
+          },
+          {
+            "id": 3,
+            "info": {
+              "tag": "a"
+            }
+          }
+        ],
+        "wanted": 3
+      },
+      "responses": {},
+      "expected": {
+        "output": true,
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "find",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when null == found or not found.info != null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "compare"
+            },
+            {
+              "kind": "return",
+              "nodeId": "compare",
+              "output": true
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Rows",
+          "flowVersion": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "no independent witness",
+      "input": {
+        "rows": [
+          {
+            "id": 1,
+            "info": {
+              "tag": "a"
+            }
+          },
+          {
+            "id": 2,
+            "info": {
+              "tag": "b"
+            }
+          }
+        ],
+        "wanted": 1
+      },
+      "responses": {},
+      "expected": {
+        "output": false,
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "find",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when null == found or not found.info != null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "compare"
+            },
+            {
+              "kind": "return",
+              "nodeId": "compare",
+              "output": false
+            }
+          ],
+          "totalCostUsd": 0,
+          "judgeCalls": 0,
+          "escalateCalls": 0,
+          "flowName": "Rows",
+          "flowVersion": "1.0.0"
+        }
+      }
+    }
+  ]
+}

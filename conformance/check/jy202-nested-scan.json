@@ -1,0 +1,21 @@
+{
+  "description": "Cannot nest any in first",
+  "source": "flow Rows 1.0.0 { max_scan_items: 3 }\ninput { rows: { id: number, info: { tag: string }? }[], wanted: number }\noutput: boolean\nlet found = first(input.rows, r => any(input.rows, s => s.id == r.id))\nstart -> find\nguard find {\n  when null == found or not (found.info != null) -> return false\n  else -> compare\n}\nleaf compare { return any(input.rows, r => r.id != found.id and r.info != null and r.info.tag == found.info.tag) }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY202",
+        "message": "Collection predicates cannot nest",
+        "span": {
+          "line": 4,
+          "col": 36,
+          "endLine": 4,
+          "endCol": 70
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

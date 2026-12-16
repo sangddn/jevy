@@ -173,7 +173,9 @@ impl Parser {
             let name = p.peek()?.text;
             match name.as_str() {
                 "model" | "escalate_model" => p.prop(&name, |p| Ok(HeaderValue::Str(p.string(true)?))),
-                "max_calls" | "max_cost_usd" | "max_state_tokens" => p.prop(&name, |p| Ok(HeaderValue::Num(p.number()?))),
+                "max_scan_items" | "max_calls" | "max_cost_usd" | "max_state_tokens" => {
+                    p.prop(&name, |p| Ok(HeaderValue::Num(p.number()?)))
+                }
                 "data_collection" => p.prop(&name, |p| {
                     if !p.at("deny")? && !p.at("allow")? {
                         return p.error("\"deny\" or \"allow\"");
@@ -195,6 +197,14 @@ impl Parser {
         let input = self.fields()?;
         self.expect("output")?;
         let output = self.output_type()?;
+        let mut bindings = Vec::new();
+        while self.eat("let")? {
+            let name = self.name()?;
+            self.expect("=")?;
+            let span = self.expect("first")?.span;
+            bindings.push(Entry { name: name.name, span: name.span, value: self.scan(true, span)? });
+            self.eat(",")?;
+        }
         self.expect("start")?;
         self.expect("->")?;
         let start = self.name_allowing(true)?;
@@ -206,7 +216,7 @@ impl Parser {
             }
             nodes.push(self.node()?);
         }
-        Ok(Program { name: flow.name, span: flow.span, version, header, types, input, output, start, nodes })
+        Ok(Program { name: flow.name, span: flow.span, version, header, types, input, output, bindings, start, nodes })
     }
 
     fn fields(&mut self) -> Parse<Vec<Field>> {
@@ -378,9 +388,18 @@ impl Parser {
                     } else {
                         self.expect("route")?;
                         self.expect("{")?;
-                        let arms = self.arms()?;
+                        let mut arms = Vec::new();
+                        self.when_arms(&mut arms)?;
+                        let mut uncertain_after = None;
+                        if !arms.is_empty() && uncertain.is_none() && self.eat("on")? {
+                            self.expect("uncertain")?;
+                            uncertain_after = Some(arms.len());
+                            uncertain = Some(self.arrow()?);
+                            self.when_arms(&mut arms)?;
+                        }
+                        let arms = self.finish_arms(arms)?;
                         self.expect("}")?;
-                        Routing::Route { arms }
+                        Routing::Route { arms, uncertain_after }
                     };
                     NodeKind::Judge { model, state, opts, questions, uncertain, error, routing }
                 }
@@ -398,13 +417,22 @@ impl Parser {
         Ok(target)
     }
 
-    fn arms(&mut self) -> Parse<Vec<Arm>> {
-        let mut arms = Vec::new();
+    fn when_arms(&mut self, arms: &mut Vec<Arm>) -> Parse<()> {
         while self.at("when")? {
             let span = self.take()?.span;
             let test = self.expr()?;
             arms.push(Arm { span, test: Some(test), target: self.arrow()? });
         }
+        Ok(())
+    }
+
+    fn arms(&mut self) -> Parse<Vec<Arm>> {
+        let mut arms = Vec::new();
+        self.when_arms(&mut arms)?;
+        self.finish_arms(arms)
+    }
+
+    fn finish_arms(&mut self, mut arms: Vec<Arm>) -> Parse<Vec<Arm>> {
         let span = self.expect("else")?.span;
         arms.push(Arm { span, test: None, target: self.arrow()? });
         Ok(arms)
@@ -606,6 +634,26 @@ impl Parser {
         Ok(base)
     }
 
+    fn scan(&mut self, first: bool, start: Span) -> Parse<Expr> {
+        self.expect("(")?;
+        let span = self.expect("input")?.span;
+        let mut source = Expr { kind: ExprKind::Name("input".into()), span };
+        loop {
+            self.expect(".")?;
+            let name = self.name()?.name;
+            source = Expr { kind: ExprKind::Field { base: Box::new(source), name }, span: self.span(span) };
+            if !self.at(".")? {
+                break;
+            }
+        }
+        self.expect(",")?;
+        let variable = self.name()?;
+        self.expect("=>")?;
+        let predicate = Box::new(self.expr()?);
+        self.expect(")")?;
+        Ok(Expr { kind: ExprKind::Scan { first, source: Box::new(source), variable, predicate }, span: self.span(start) })
+    }
+
     fn primary(&mut self) -> Parse<Expr> {
         let Token { span, kind, .. } = self.peek()?;
         if self.eat("(")? {
@@ -630,6 +678,9 @@ impl Parser {
         }
         let allow = self.at("input")? || self.at("answer")?;
         let name = self.name_allowing(allow)?.name;
+        if name == "any" && self.at("(")? {
+            return self.scan(false, span);
+        }
         if BUILTINS.contains(&name.as_str()) && self.eat("(")? {
             let args = self.list(")", true, |p| p.expr())?;
             return Ok(Expr { kind: ExprKind::Call { name, args }, span: self.span(span) });

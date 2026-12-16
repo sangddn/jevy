@@ -1,0 +1,14 @@
+{
+  "judge": {
+    "independence": {
+      "different_family": {
+        "type": "bool",
+        "p": 0.97
+      },
+      "substantive": {
+        "type": "bool",
+        "p": 0.94
+      }
+    }
+  }
+}

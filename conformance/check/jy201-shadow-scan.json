@@ -1,0 +1,21 @@
+{
+  "description": "Cannot shadow a selector",
+  "source": "flow Rows 1.0.0 { max_scan_items: 3 }\ninput { rows: { id: number, info: { tag: string }? }[], wanted: number }\noutput: boolean\nlet found = first(input.rows, r => r.id == input.wanted)\nstart -> find\nguard find {\n  when null == found or not (found.info != null) -> return false\n  else -> compare\n}\nleaf compare { return any(input.rows, found => r.id != found.id and r.info != null and r.info.tag == found.info.tag) }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY201",
+        "message": "Row variable shadows an existing name",
+        "span": {
+          "line": 10,
+          "col": 23,
+          "endLine": 10,
+          "endCol": 117
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "description": "Capped host route is immutable",
+  "source": "flow Ordered 1.0.0 { max_cost_usd: 1 }\ninput { x: string }\noutput: boolean\nstart -> choose\njudge choose {\n  state: [input.x]\n  min_confidence: 0.6\n  high: bool { ask: \"Block?\" }\n  low: bool { ask: \"Enough?\" }\n  on error -> return false\n  route {\n    when high or low -> return true\n    on uncertain -> return false\n    else -> return false\n  }\n}",
+  "options": {
+    "policy": {
+      "model": "typesafe/jev-1.14"
+    }
+  },
+  "cases": [
+    {
+      "name": "recompile after a route change",
+      "input": {
+        "x": ""
+      },
+      "options": {
+        "model": "gemini-decision-1"
+      },
+      "responses": {},
+      "expected": {
+        "error": {
+          "kind": "execution",
+          "message": "jevy stopped at \"choose\" (model_mismatch)",
+          "code": "model_mismatch",
+          "nodeId": "choose"
+        }
+      }
+    }
+  ]
+}

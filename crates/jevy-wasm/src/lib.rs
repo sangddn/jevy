@@ -20,7 +20,7 @@ fn to_js(json: String) -> Result<JsValue, JsValue> {
 }
 
 fn from_js(value: &JsValue) -> Result<Option<String>, JsValue> {
-    if value.is_undefined() || value.is_null() {
+    if value.is_undefined() {
         return Ok(None);
     }
     Ok(JSON::stringify(value)?.as_string())

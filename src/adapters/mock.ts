@@ -14,13 +14,17 @@ export type MockScript = {
   usage?: JudgmentUsage;
 };
 
+// A simulation has no provider route. Don't mistake its display name for a priced model.
+const simulations = new WeakSet<object>();
+export const isSimulation = (adapter: object) => simulations.has(adapter);
+
 /** Offline simulation or fixture replay, keyed by compiled node ID. */
 export function mockAdapter(script: MockScript): JudgmentAdapter & { calls: (JudgmentRequest | EscalateRequest)[] } {
   const calls: (JudgmentRequest | EscalateRequest)[] = [];
   const provider = "mock";
   const defaultModel = "mock";
   const usage = script.usage ?? { inputTokens: 500, outputTokens: 0, cost: 0.000021 };
-  return {
+  const adapter: JudgmentAdapter & { calls: typeof calls } = {
     calls, provider, defaultModel, defaultEscalationModel: defaultModel,
     async judge(req) {
       calls.push(req);
@@ -43,4 +47,6 @@ export function mockAdapter(script: MockScript): JudgmentAdapter & { calls: (Jud
       return { content: JSON.stringify(value) ?? "", model: req.model ?? defaultModel, provider, usage };
     },
   };
+  simulations.add(adapter);
+  return adapter;
 }

@@ -1,0 +1,21 @@
+{
+  "description": "Tighter policy wins",
+  "source": "flow Rows 1.0.0 { max_scan_items: 3 }\ninput { rows: { id: number, info: { tag: string }? }[], wanted: number }\noutput: boolean\nlet found = first(input.rows, r => r.id == input.wanted)\nstart -> find\nguard find {\n  when null == found or not (found.info != null) -> return false\n  else -> compare\n}\nleaf compare { return any(input.rows, r => r.id != found.id and r.info != null and r.info.tag == found.info.tag) }",
+  "policy": {
+    "maxScanItems": 1
+  },
+  "expected": {
+    "ok": true,
+    "diagnostics": [],
+    "analysis": {
+      "maxPredicateVisits": 2,
+      "maxJudgeCalls": 0,
+      "maxEscalateCalls": 0,
+      "maxTotalCalls": 0,
+      "worstCaseCostUsd": 0,
+      "worstCaseLatencyMs": 2,
+      "estimateModels": [],
+      "nodeCount": 2
+    }
+  }
+}

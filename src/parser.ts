@@ -111,7 +111,7 @@ class Parser {
       const name = this.peek().text;
       switch (name) {
         case "model": case "escalate_model": return this.prop(name, () => this.string());
-        case "max_calls": case "max_cost_usd": case "max_state_tokens":
+        case "max_calls": case "max_cost_usd": case "max_scan_items": case "max_state_tokens":
           return this.prop(name, () => this.number());
         case "data_collection": return this.prop(name, () => {
           if (!this.at("deny") && !this.at("allow")) this.error('"deny" or "allow"');
@@ -131,6 +131,14 @@ class Parser {
     const input = this.fields();
     this.expect("output");
     const output = this.outputType();
+    const bindings: Entry<Expr>[] = [];
+    while (this.eat("let")) {
+      const binding = this.name();
+      this.expect("=");
+      const first = this.expect("first");
+      bindings.push({ ...binding, value: this.scan("first", first.span) });
+      this.eat(",");
+    }
     this.expect("start");
     this.expect("->");
     const start = this.name(true);
@@ -140,7 +148,7 @@ class Parser {
       if (this.peek().kind === "EOF") break;
       nodes.push(this.node());
     }
-    return { ...flow, version, header, types, input, output, start, nodes };
+    return { ...flow, version, header, types, input, output, ...(bindings.length ? { bindings } : {}), start, nodes };
   }
 
   private fields(): Field[] {
@@ -203,7 +211,7 @@ class Parser {
       if (!this.at("return")) this.error('"return"');
       result = { ...node, kind, target: this.target() };
     } else if (kind === "guard") {
-      result = { ...node, kind, arms: this.arms() };
+      result = { ...node, kind, arms: this.finishArms() };
     } else {
       const model = this.at("model") && !this.questionAhead() ? this.prop("model", () => this.string()) : undefined;
       this.expect("state");
@@ -250,7 +258,16 @@ class Parser {
           }, true) };
         } else {
           this.expect("route"); this.expect("{");
-          routing = { kind: "route", arms: this.arms() };
+          const arms = this.whenArms();
+          let uncertainAfter: number | undefined;
+          if (arms.length && !uncertain && this.eat("on")) {
+            this.expect("uncertain");
+            uncertainAfter = arms.length;
+            uncertain = this.arrow();
+            this.whenArms(arms);
+          }
+          routing = { kind: "route", arms: this.finishArms(arms),
+            ...(uncertainAfter === undefined ? {} : { uncertainAfter }) };
           this.expect("}");
         }
         result = { ...node, kind: "judge", model, state, questions, opts, uncertain, error, routing };
@@ -268,12 +285,15 @@ class Parser {
     return target;
   }
 
-  private arms(): Arm[] {
-    const arms: Arm[] = [];
+  private whenArms(arms: Arm[] = []): Arm[] {
     while (this.at("when")) {
       const { span } = this.take();
       arms.push({ span, test: this.expr(), target: this.arrow() });
     }
+    return arms;
+  }
+
+  private finishArms(arms = this.whenArms()): Arm[] {
     const { span } = this.expect("else");
     return [...arms, { span, target: this.arrow() }];
   }
@@ -402,6 +422,22 @@ class Parser {
     return base;
   }
 
+  private scan(name: "any" | "first", start: Span): Expr {
+    this.expect("(");
+    const root = this.expect("input");
+    let source: Expr = { kind: "name", name: "input", span: root.span };
+    do {
+      this.expect(".");
+      source = { kind: "field", base: source, name: this.name().name, span: this.span(root.span) };
+    } while (this.at("."));
+    this.expect(",");
+    const variable = this.name();
+    this.expect("=>");
+    const predicate = this.expr();
+    this.expect(")");
+    return { kind: "scan", name, source, variable, predicate, span: this.span(start) };
+  }
+
   private primary(): Expr {
     const { span, kind } = this.peek();
     if (this.eat("(")) {
@@ -424,6 +460,7 @@ class Parser {
     if (kind === "NUMBER" || kind === "STRING" || this.at("true") || this.at("false") || this.at("null"))
       return { kind: "literal", value: this.literal(), span };
     const name = this.name(this.at("input") || this.at("answer")).name;
+    if (name === "any" && this.at("(")) return this.scan(name, span);
     if (BUILTINS.has(name) && this.eat("(")) {
       const args = this.list(")", () => this.expr(), true);
       return { kind: "call", name, args, span: this.span(span) };

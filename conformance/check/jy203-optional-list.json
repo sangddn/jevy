@@ -1,0 +1,32 @@
+{
+  "description": "Optional source needs proof",
+  "source": "flow Rows 1.0.0 { max_scan_items: 3 }\ninput { rows: { id: number, info: { tag: string }? }[]?, wanted: number }\noutput: boolean\nlet found = first(input.rows, r => r.id == input.wanted)\nstart -> find\nguard find {\n  when null == found or not (found.info != null) -> return false\n  else -> compare\n}\nleaf compare { return any(input.rows, r => r.id != found.id and r.info != null and r.info.tag == found.info.tag) }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY203",
+        "message": "Narrow the optional array before scanning it",
+        "span": {
+          "line": 4,
+          "col": 13,
+          "endLine": 4,
+          "endCol": 57
+        },
+        "severity": "error"
+      },
+      {
+        "code": "JY203",
+        "message": "Narrow the optional array before scanning it",
+        "span": {
+          "line": 10,
+          "col": 23,
+          "endLine": 10,
+          "endCol": 113
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

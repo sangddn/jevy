@@ -1,0 +1,109 @@
+{
+  "description": "Edge semantics: ordered-return",
+  "source": "flow Ordered 1.0.0 {}\ninput { x: string }\noutput: boolean\nstart -> choose\njudge choose {\n  state: [input.x]\n  min_confidence: 0.6\n  high: bool { ask: \"Block?\" }\n  low: bool { ask: \"Enough?\" }\n  on error -> return false\n  route {\n    when high -> return low\n    on uncertain -> return false\n    else -> return false\n  }\n}",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "low value in inline return",
+      "input": {
+        "x": ""
+      },
+      "responses": {
+        "choose": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-choose",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "high": {
+              "type": "bool",
+              "p": 0.99
+            },
+            "low": {
+              "type": "bool",
+              "p": 0.51
+            }
+          }
+        }
+      },
+      "expected": {
+        "output": false,
+        "trace": {
+          "steps": [
+            {
+              "responseModel": "mock",
+              "responseId": "mock-choose",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "choose",
+              "model": "mock",
+              "answers": {
+                "high": {
+                  "label": true,
+                  "p": 0.99,
+                  "confidence": 0.98,
+                  "margin": 0.98,
+                  "entropy": 0.08079313589591124,
+                  "confident": true,
+                  "defaulted": false
+                },
+                "low": {
+                  "label": true,
+                  "p": 0.51,
+                  "confidence": 0.020000000000000018,
+                  "margin": 0.020000000000000018,
+                  "entropy": 0.9997114417528099,
+                  "confident": false,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "x",
+                  "expression": "input.x"
+                }
+              ],
+              "rules": [
+                {
+                  "text": "on uncertain (low)",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": true,
+              "matchedBranch": "on uncertain",
+              "next": "choose:return:on uncertain"
+            },
+            {
+              "kind": "return",
+              "nodeId": "choose",
+              "output": false
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "Ordered",
+          "flowVersion": "1.0.0"
+        }
+      }
+    }
+  ]
+}

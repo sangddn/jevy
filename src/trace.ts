@@ -9,6 +9,7 @@ export function describeExpr(expr: Expr, parent = 0): string {
     case "field": return describeExpr(expr.base, 6) + "." + expr.name;
     case "array": return "[" + expr.items.map(item => describeExpr(item)).join(", ") + "]";
     case "record": return "{ " + expr.fields.map(({ name, value }) => name + ": " + describeExpr(value)).join(", ") + " }";
+    case "scan": return `${expr.name}(${describeExpr(expr.source)}, ${expr.variable.name} => ${describeExpr(expr.predicate)})`;
     case "call": return expr.name + "(" + expr.args.map(arg => describeExpr(arg)).join(", ") + ")";
     case "not": return "not " + describeExpr(expr.operand, 3);
     case "binary": {

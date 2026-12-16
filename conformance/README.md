@@ -12,10 +12,23 @@ cargo test -p jevy-core --test conformance
 
 | Directory | Files | Cases | What it pins |
 | --- | --- | --- | --- |
-| `check/` | 98 | 98 | `checkFlow`: every diagnostic (code, severity, message, span) in order, plus worst-case analysis. Covers all 28 codes `JY001`–`JY502`, all five examples, and the media rules (`image`, `audio`, `video`, `pdf`). |
-| `parse/` | 5 | 5 | `parseFlow`: the full AST of each example, spans included. |
+| `check/` | 118 | 118 | `checkFlow`: every diagnostic (code, severity, message, span) in order, plus worst-case analysis. Covers all 29 codes `JY001`–`JY502`, all six examples, and the media rules (`image`, `audio`, `video`, `pdf`). |
+| `parse/` | 6 | 6 | `parseFlow`: the full AST of each example, spans included. |
 | `normalize/` | 4 | 44 | `normalizeAnswer`: label, `p`, `confidence`, `margin`, `entropy`, `expected`, and every failure code. |
-| `eval/` | 14 | 90 | End-to-end runs: output plus the full trace (answers, rules, branches, costs) or the error. All five examples, plus edge semantics, including strict media validation (canonical base64, URL hosts, MIME parameters, ambiguous mixed-kind unions), per-element media paths, host-only trace summaries, and reference token estimates. |
+| `eval/` | 22 | 115 | End-to-end runs: output plus the full trace (answers, rules, branches, costs) or the error. All six examples, plus edge semantics, including strict media validation (canonical base64, URL hosts, MIME parameters, ambiguous mixed-kind unions), per-element media paths, host-only trace summaries, and reference token estimates. |
+
+## Binding checks
+
+The 150 files contain 283 cases. Run from the repository root with the matching Python wheel installed and the wasm-bindgen CLI version from `Cargo.lock`.
+
+```sh
+python3 conformance/tools/python.py
+cargo build --release --locked --target wasm32-unknown-unknown -p jevy-wasm
+wasm-bindgen --target nodejs --out-dir target/wasm-node target/wasm32-unknown-unknown/release/jevy_wasm.wasm
+node conformance/tools/wasm.mjs target/wasm-node/jevy_wasm.js
+```
+
+For older Rust toolchains without reference types enabled by default, use `RUSTFLAGS="-Ctarget-feature=+reference-types"` for the WASM build. The bindings distinguish omitted answers (`jevy.MISSING` or JS `undefined`) from JSON null.
 
 ## Comparing
 

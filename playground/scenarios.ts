@@ -23,6 +23,7 @@ const SCRATCHED_TABLE = { ...svg(`<rect x="8" y="22" width="48" height="8" rx="2
   filename: "table-top.svg" };
 
 export const FIXTURE_LABELS: Record<string, string> = {
+  completion: "Independent review",
   pager: "EU checkout outage",
   inbox: "Courier waiting",
   pr: "Tiny tested fix",
@@ -36,6 +37,12 @@ export const MORE_SCENARIOS: Record<string, ScenarioSpec[]> = {
       judge: { evidence: { damage_shown: bool(0.95), item_on_invoice: bool(0.93), looks_altered: bool(0.04) } } },
     { label: "Photo still missing", input: { damage_photo: null, claim_cents: 4200 },
       judge: { evidence: { damage_shown: bool(0.9), item_on_invoice: bool(0.9), looks_altered: bool(0.05) } } },
+  ],
+  completion: [
+    { label: "Review on an older commit", input: { change: { head: "cd34", green: true, summary: "Retry reminder delivery." } }, judge: {} },
+    { label: "Confident family conflict", input: {}, judge: { independence: { different_family: bool(0.03), substantive: bool(0.52) } } },
+    { label: "Uncertain evidence", input: {}, judge: { independence: { different_family: bool(0.98), substantive: bool(0.52) } } },
+    { label: "No linked change", input: { change: null }, judge: {} },
   ],
   pager: [
     { label: "Old deploy (tier 1)", input: { deploy_age_min: 240 },

@@ -93,7 +93,7 @@ export function* lex(source: string): Generator<Token, void> {
       yield token(dots === 2 ? "VERSION" : "NUMBER");
     } else {
       const pair = source.slice(offset, offset + 2);
-      if (["->", "==", "!=", "<=", ">=", "??"].includes(pair)) {
+      if (["->", "=>", "==", "!=", "<=", ">=", "??"].includes(pair)) {
         advance(); advance();
       } else {
         advance();

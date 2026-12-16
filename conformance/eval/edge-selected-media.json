@@ -1,0 +1,146 @@
+{
+  "description": "Edge semantics: selected-media",
+  "source": "flow Evidence 1.0.0 { max_scan_items: 2 }\ninput { files: { keep: boolean, photo: image? }[] }\noutput: boolean\nlet chosen = first(input.files, f => f.keep)\nstart -> ready\nguard ready {\n  when chosen == null or chosen.photo == null -> return false\n  else -> inspect\n}\njudge inspect {\n  state: { evidence: { photo: chosen.photo }, other: any(input.files, f => not f.keep) }\n  ok: bool { ask: \"Usable?\" }\n  on error -> return false\n  route { when ok -> return true else -> return false }\n}",
+  "options": {
+    "model": "mock",
+    "escalationModel": "mock",
+    "provider": "mock"
+  },
+  "cases": [
+    {
+      "name": "selected media retains its shape",
+      "input": {
+        "files": [
+          {
+            "keep": false,
+            "photo": null
+          },
+          {
+            "keep": true,
+            "photo": {
+              "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+              "mimeType": "image/png"
+            }
+          }
+        ]
+      },
+      "options": {
+        "includeState": true
+      },
+      "responses": {
+        "inspect": {
+          "provider": "mock",
+          "model": "mock",
+          "id": "mock-inspect",
+          "usage": {
+            "inputTokens": 500,
+            "outputTokens": 0,
+            "cost": 0.000021
+          },
+          "answers": {
+            "ok": {
+              "type": "bool",
+              "p": 0.95
+            }
+          }
+        }
+      },
+      "requestMedia": {
+        "inspect": [
+          {
+            "kind": "image",
+            "path": [
+              "evidence",
+              "photo"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "output": true,
+        "trace": {
+          "steps": [
+            {
+              "kind": "guard",
+              "nodeId": "ready",
+              "matchedArm": "else",
+              "rules": [
+                {
+                  "text": "when chosen == null or chosen.photo == null",
+                  "taken": false
+                },
+                {
+                  "text": "else",
+                  "taken": true
+                }
+              ],
+              "next": "inspect"
+            },
+            {
+              "responseModel": "mock",
+              "responseId": "mock-inspect",
+              "provider": "mock",
+              "usage": {
+                "inputTokens": 500,
+                "outputTokens": 0,
+                "cost": 0.000021
+              },
+              "costUsd": 0.000021,
+              "inputTokens": 500,
+              "outputTokens": 0,
+              "replayed": false,
+              "attempted": true,
+              "kind": "judge",
+              "nodeId": "inspect",
+              "model": "mock",
+              "answers": {
+                "ok": {
+                  "label": true,
+                  "p": 0.95,
+                  "confidence": 0.8999999999999999,
+                  "margin": 0.8999999999999999,
+                  "entropy": 0.2863969571159563,
+                  "confident": true,
+                  "defaulted": false
+                }
+              },
+              "projection": [
+                {
+                  "name": "evidence",
+                  "expression": "{ photo: chosen.photo }",
+                  "value": {
+                    "photo": "<image image/png 70 B>"
+                  }
+                },
+                {
+                  "name": "other",
+                  "expression": "any(input.files, f => not f.keep)",
+                  "value": true
+                }
+              ],
+              "rules": [
+                {
+                  "text": "when ok",
+                  "taken": true
+                }
+              ],
+              "uncertainTriggered": false,
+              "matchedBranch": "when 1",
+              "next": "inspect:return:when 1"
+            },
+            {
+              "kind": "return",
+              "nodeId": "inspect",
+              "output": true
+            }
+          ],
+          "totalCostUsd": 0.000021,
+          "judgeCalls": 1,
+          "escalateCalls": 0,
+          "flowName": "Evidence",
+          "flowVersion": "1.0.0"
+        }
+      }
+    }
+  ]
+}

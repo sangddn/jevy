@@ -97,6 +97,7 @@ pub enum ExprKind {
     Field { base: Box<Expr>, name: String },
     Array(Vec<Expr>),
     Record(Vec<Entry<Expr>>),
+    Scan { first: bool, source: Box<Expr>, variable: Named, predicate: Box<Expr> },
     Call { name: String, args: Vec<Expr> },
     Not(Box<Expr>),
     Binary { op: String, left: Box<Expr>, right: Box<Expr> },
@@ -165,7 +166,7 @@ pub struct Question {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Routing {
-    Route { arms: Vec<Arm> },
+    Route { arms: Vec<Arm>, uncertain_after: Option<usize> },
     Match { question: Named, branches: Vec<Entry<Target>> },
 }
 
@@ -220,6 +221,7 @@ pub struct Program {
     pub input: Vec<Field>,
     /// A record block (`output { ... }`) parses as a record type expression.
     pub output: TypeExpr,
+    pub bindings: Vec<Entry<Expr>>,
     pub start: Named,
     pub nodes: Vec<Node>,
 }
@@ -299,6 +301,13 @@ impl Expr {
                 ("kind", "record".into()),
                 ("fields", entries.iter().map(|e| entry(e, Expr::to_json)).collect()),
             ]),
+            ExprKind::Scan { first, source, variable, predicate } => fields.extend([
+                ("kind", "scan".into()),
+                ("name", if *first { "first" } else { "any" }.into()),
+                ("source", source.to_json()),
+                ("variable", object(named(&variable.name, variable.span))),
+                ("predicate", predicate.to_json()),
+            ]),
             ExprKind::Call { name, args } => fields.extend([
                 ("kind", "call".into()),
                 ("name", name.clone().into()),
@@ -366,8 +375,12 @@ impl Question {
 impl Routing {
     pub fn to_json(&self) -> Value {
         match self {
-            Routing::Route { arms } => {
-                object([("kind", "route".into()), ("arms", arms.iter().map(Arm::to_json).collect())])
+            Routing::Route { arms, uncertain_after } => {
+                let mut fields = vec![("kind", "route".into()), ("arms", arms.iter().map(Arm::to_json).collect())];
+                if let Some(n) = uncertain_after {
+                    fields.push(("uncertainAfter", Value::from(*n)));
+                }
+                object(fields)
             }
             Routing::Match { question, branches } => object([
                 ("kind", "match".into()),
@@ -454,6 +467,9 @@ impl Program {
         fields.push(("types", self.types.iter().map(|e| entry(e, TypeExpr::to_json)).collect()));
         fields.push(("input", self.input.iter().map(Field::to_json).collect()));
         fields.push(("output", self.output.to_json()));
+        if !self.bindings.is_empty() {
+            fields.push(("bindings", state_json(&self.bindings)));
+        }
         fields.push(("start", object(named(&self.start.name, self.start.span))));
         fields.push(("nodes", self.nodes.iter().map(Node::to_json).collect()));
         object(fields)

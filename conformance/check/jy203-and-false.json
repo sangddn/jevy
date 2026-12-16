@@ -1,0 +1,21 @@
+{
+  "description": "A failed conjunction proves no presence",
+  "source": "flow Facts 1.0.0 {}\ninput { item: { value: string }?, flag: boolean }\noutput: string\nstart -> split\nleaf end { return input.item.value }\nguard split { when input.flag -> left else -> right }\nguard left { when input.item != null -> end else -> return \"none\" }\nguard right { when null == input.item and input.flag -> return \"none\" else -> end }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY203",
+        "message": "Narrow the optional record before accessing its fields",
+        "span": {
+          "line": 5,
+          "col": 19,
+          "endLine": 5,
+          "endCol": 35
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

@@ -2,7 +2,7 @@
 // so every glyph keeps the textarea's monospace advance and the caret never drifts.
 
 const KEYWORDS = new Set([
-  "flow", "type", "input", "output", "start", "guard", "judge", "escalate", "leaf", "route", "match", "when",
+  "flow", "let", "first", "any", "type", "input", "output", "start", "guard", "judge", "escalate", "leaf", "route", "match", "when",
   "else", "return", "on", "uncertain", "error", "and", "or", "not", "in", "state", "options", "levels",
 ]);
 const TYPES = new Set(["string", "number", "boolean", "bool", "choice", "score"]);
@@ -13,7 +13,7 @@ const TOKEN = new RegExp([
   /("""[\s\S]*?(?:"""|$)|"(?:[^"\\\n]|\\.)*"?)/.source, // 2 string, block or line, closed or not
   /(\d+\.\d+\.\d+|\d+(?:\.\d+)?)/.source,         // 3 version or number
   /([A-Za-z_]\w*)/.source,                        // 4 identifier
-  /(->|<=|>=|==|!=|[<>=+\-*/%!{}()[\],:.|?;])/.source, // 5 operator or punctuation
+  /(->|=>|<=|>=|==|!=|[<>=+\-*/%!{}()[\],:.|?;])/.source, // 5 operator or punctuation
 ].join("|"), "g");
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -27,7 +27,7 @@ export function highlight(source: string): string {
     last = m.index + all.length;
     const cls = comment ? "c" : str ? "s" : num ? "n"
       : ident ? (KEYWORDS.has(ident) ? "k" : TYPES.has(ident) ? "t" : LITERALS.has(ident) ? "n" : "")
-      : op === "->" ? "a" : "p";
+      : op === "->" || op === "=>" ? "a" : "p";
     out += cls ? `<span class="${cls}">${esc(all)}</span>` : esc(all);
   }
   return out + esc(source.slice(last));

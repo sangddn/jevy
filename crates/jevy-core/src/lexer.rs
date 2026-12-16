@@ -219,7 +219,7 @@ impl Lexer {
                 return Ok(token(self, kind, text(self)));
             }
             let pair: String = self.chars[self.offset..(self.offset + 2).min(self.chars.len())].iter().collect();
-            if ["->", "==", "!=", "<=", ">=", "??"].contains(&pair.as_str()) {
+            if ["->", "=>", "==", "!=", "<=", ">=", "??"].contains(&pair.as_str()) {
                 self.advance();
                 self.advance();
             } else {

@@ -21,6 +21,7 @@ export type Expr = Located & (
   | { kind: "field"; base: Expr; name: string }
   | { kind: "array"; items: Expr[] }
   | { kind: "record"; fields: Entry<Expr>[] }
+  | { kind: "scan"; name: "any" | "first"; source: Expr; variable: Named; predicate: Expr }
   | { kind: "call"; name: string; args: Expr[] }
   | { kind: "not"; operand: Expr }
   | { kind: "binary"; op: string; left: Expr; right: Expr }
@@ -37,7 +38,7 @@ export type Question = Named & {
   | { kind: "score"; levels: Entry<string>[] }
   | { kind: "bool"; yes?: Entry<string>; no?: Entry<string> }
 );
-export type Routing = { kind: "route"; arms: Arm[] } | { kind: "match"; question: Named; branches: Entry<Target>[] };
+export type Routing = { kind: "route"; arms: Arm[]; uncertainAfter?: number } | { kind: "match"; question: Named; branches: Entry<Target>[] };
 export type RawNode = Named & (
   | { kind: "guard"; arms: Arm[] }
   | { kind: "leaf"; target: Target }
@@ -53,6 +54,7 @@ export type Program = Named & {
   input: Field[];
   /** A record block (`output { ... }`) parses as a record type expression. */
   output: TypeExpr;
+  bindings?: Entry<Expr>[];
   start: Named;
   nodes: RawNode[];
 };

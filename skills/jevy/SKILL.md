@@ -5,7 +5,7 @@ description: Write, edit, typecheck, test, and visualize .jevy decision flows. L
 
 # jevy Authoring Skill
 
-Last updated: 2026-12-06 (jevy v0.3.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
+Last updated: 2026-12-16 (jevy v0.4.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
 
 `jevy` is a small, statically checked DSL for hybrid decision logic: deterministic rules (`tier == 1`, `deploy_age_min <= 30`) combined with System-1 / decision-model calls (TypeSafe Jev, OpenAI `gpt-6-luna`, Gemini Decision 1) in one self-contained file.
 
@@ -25,6 +25,7 @@ flow PagerRouter 0.2.0 {
   max_calls: 1
   // Optional header fields:
   // max_cost_usd: 0.01
+  // max_scan_items: 2  // example only, choose a complete snapshot limit
   // max_state_tokens: 4000
   // data_collection: deny   // or allow
   // model: "typesafe/jev-1.14"
@@ -106,7 +107,10 @@ judge read_alert {
   - `q` itself evaluates to the winning label (`boolean` for `bool`, `string` for `choice`, `number` index `0..N-1` for `score`).
   - `q.p`, `q.confidence`, `q.margin`, `q.entropy`, `q.confident` are available on every question.
   - `q.expected` is available on `score` questions (probability-weighted mean level).
-- **Null narrowing:** Optional fields (`number?`) must be narrowed with `input.x != null` before `<`, `<=`, `>`, `>=`, field access, or membership checks (`JY203`).
+- **Null narrowing** carries across arms and graph edges. After `when input.review == null -> return "rework"`, later arms and their destinations can use `input.review.head`. At joins every incoming edge must prove presence.
+- **Raw history** uses `any(input.runs, r => r.edited)` or `let latest = first(input.runs, r => r.finished)` between output and start. Check `latest == null` first. Select the newest finished record before checking its revision. Require complete, ordered rows and a header `max_scan_items` or policy `maxScanItems`. Overflow rejects the input. No nested scans or selector chains.
+- **Priority** uses `on error -> return "human" route { when blocked -> return "rework" on uncertain -> return "human" else -> return "pass" }`. An unresolved read immediately takes the handler. Place approvals after it. Outer uncertainty still preempts the whole route.
+- **Routing** can omit model pins. A host with a USD cap must price and execute the same concrete model. Recompile on route changes. Explicitly project only model-visible state.
 
 ## Common Mistakes to Avoid
 
@@ -129,6 +133,8 @@ judge read_alert {
 | `JY105` | Threshold cannot affect routing | Add `on uncertain`, a `default`, or check `.confident` |
 | `JY106` | Missing fallback on uncertainty/error | Add `on uncertain`, `on error`, or per-question `default` |
 | `JY201`–`JY204` | Scope, type, null-narrowing, or output mismatch | Narrow `T?` with `!= null`; match `output` schema |
+| `JY403`–`JY404` | Missing model pricing | Supply a valid host rate for the selected route |
+| `JY405` | Missing or unsafe traversal bound | Set a safe limit for the complete input snapshot |
 | `JY401`–`JY402` | Worst-case calls or cost exceeds header budget | Raise `max_calls`/`max_cost_usd` or prune calls |
 
 For full grammar, confidence math, and adapter details, read `docs/reference.md`.

@@ -1,0 +1,25 @@
+{
+  "description": "Capped route needs pricing",
+  "source": "flow Ordered 1.0.0 {}\ninput { x: string }\noutput: boolean\nstart -> choose\njudge choose {\n  state: [input.x]\n  min_confidence: 0.6\n  high: bool { ask: \"Block?\" }\n  low: bool { ask: \"Enough?\" }\n  on error -> return false\n  route {\n    when high or low -> return true\n    on uncertain -> return false\n    else -> return false\n  }\n}",
+  "policy": {
+    "maxCostUsd": 1,
+    "model": "unknown"
+  },
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY403",
+        "message": "Cost budget requires valid decisions pricing for \"unknown\"",
+        "span": {
+          "line": 5,
+          "col": 7,
+          "endLine": 5,
+          "endCol": 13
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}
