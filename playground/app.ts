@@ -1,14 +1,15 @@
 // The playground: edit a flow on the left, play with its diagram on the right. Every value on the diagram is
 // a control and re-routes locally on each change; Cmd+Enter runs live with your provider key saved locally.
 import {
-  compileFlow, formatDiagnostic, formatTrace, geminiAdapter, jevy, mockAdapter, openAIAdapter, openRouterAdapter,
-  renderFlowSvg, runFlow, type CompiledFlow, type CompiledQuestion, type Diagnostic, type ExecutionTrace,
-  type JudgmentAdapter, type MockAnswer, type MockScript,
+  compileFlow, formatDiagnostic, formatTrace, geminiAdapter, mockAdapter, mockProbeAdapter, openAIAdapter, openRouterAdapter,
+  renderFlowSvg, resumeFlow, startFlow, type Checkpoint, type CompiledFlow, type CompiledNode, type CompiledQuestion,
+  type Diagnostic, type ExecutionTrace, type JudgmentAdapter, type MockAnswer, type MockProbeEntry, type MockScript,
+  type ResumeInput,
 } from "../src/index.js";
 import { isMediaKind, mediaAccepts, MEDIA_KINDS, mimeEssence, parseDataUrl, validate, type Type } from "../src/types.js";
-import { createBoard, optionKeys, type Host } from "./board.js";
+import { createBoard, initialValue, optionKeys, type Host } from "./board.js";
 import { highlightLines } from "./highlight.js";
-import { FIXTURE_LABELS, MORE_SCENARIOS, RANDOM_POOLS } from "./scenarios.js";
+import { EVENT_PRESETS, FIXTURE_LABELS, MORE_SCENARIOS, RANDOM_POOLS } from "./scenarios.js";
 
 export interface Example {
   id: string; title: string; file: string; source: string; input: Record<string, unknown>; script: MockScript;
@@ -16,7 +17,9 @@ export interface Example {
 }
 
 type Answers = Record<string, Record<string, MockAnswer>>;
-interface Scenario { label: string; input: Record<string, unknown>; judge: Answers }
+type Probes = Record<string, MockProbeEntry>;
+type ProbeNode = Extract<CompiledNode, { kind: "probe" }>;
+interface Scenario { label: string; input: Record<string, unknown>; judge: Answers; probe?: Probes }
 interface State {
   base: Example;
   deck: Scenario[];
@@ -27,14 +30,16 @@ interface State {
   diagnostics: Diagnostic[];
   input: Record<string, unknown>;
   judge: Answers;
+  probe: Probes;
   live?: ExecutionTrace;
+  liveCheckpoint?: Checkpoint;
   liveError?: string;
 }
 
 interface StoredWorkspace {
   activeId?: string;
-  custom: { id: string; title: string; source: string; input: Record<string, unknown>; judge: Answers }[];
-  edits: Record<string, { source: string; input: Record<string, unknown>; judge: Answers }>;
+  custom: { id: string; title: string; source: string; input: Record<string, unknown>; judge: Answers; probe?: Probes }[];
+  edits: Record<string, { source: string; input: Record<string, unknown>; judge: Answers; probe?: Probes }>;
 }
 
 const MODELS = [
@@ -199,11 +204,19 @@ function shuffle(length: number, keepFirst?: number): number[] {
   return out;
 }
 
-function fresh(base: Example, saved?: { source: string; input: Record<string, unknown>; judge: Answers }): State {
-  const patch = (s: { label: string; input: Record<string, unknown>; judge: Answers }): Scenario =>
-    ({ label: s.label, input: { ...base.input, ...s.input }, judge: s.judge });
+function normalizeProbes(raw?: Record<string, MockProbeEntry | MockProbeEntry[]>): Probes {
+  const out: Probes = {};
+  if (!raw) return out;
+  for (const [k, v] of Object.entries(raw)) out[k] = Array.isArray(v) ? v[0] : v;
+  return out;
+}
+
+function fresh(base: Example, saved?: { source: string; input: Record<string, unknown>; judge: Answers; probe?: Probes }): State {
+  const baseProbes = normalizeProbes(base.script.probe);
+  const patch = (s: { label: string; input: Record<string, unknown>; judge: Answers; probe?: Probes }): Scenario =>
+    ({ label: s.label, input: { ...base.input, ...s.input }, judge: s.judge, probe: s.probe ? { ...baseProbes, ...s.probe } : baseProbes });
   const deck: Scenario[] = [
-    { label: FIXTURE_LABELS[base.id] ?? "Example", input: base.input, judge: (base.script.judge ?? {}) as Answers },
+    { label: FIXTURE_LABELS[base.id] ?? "Example", input: base.input, judge: (base.script.judge ?? {}) as Answers, probe: baseProbes },
     ...(MORE_SCENARIOS[base.id] ?? []).map(patch),
     ...(RANDOM_POOLS[base.id] ?? []).map(patch),
   ];
@@ -213,6 +226,7 @@ function fresh(base: Example, saved?: { source: string; input: Record<string, un
     diagnostics: [],
     input: clone(saved?.input ?? deck[0].input),
     judge: clone(saved?.judge ?? deck[0].judge),
+    probe: clone(saved?.probe ?? deck[0].probe ?? {}),
   };
   compile(state);
   return state;
@@ -240,18 +254,43 @@ function answerFor(state: State, node: string, q: CompiledQuestion): MockAnswer 
   return fallback;
 }
 
-async function preview(state: State): Promise<{ trace?: ExecutionTrace; error?: string }> {
-  const flow = state.flow!;
+function probeEntryFor(state: State, node: ProbeNode): MockProbeEntry {
+  const stored = state.probe[node.name];
+  if (stored) return stored;
+  const fallback: MockProbeEntry = { value: initialValue(node.returns), usage: { cost: 0.002 } };
+  state.probe[node.name] = fallback;
+  return fallback;
+}
+
+function localAdapters(state: State, flow: CompiledFlow) {
   const judge: Answers = {};
-  for (const node of Object.values(flow.nodes)) if (node.kind === "judge")
-    judge[node.name] = Object.fromEntries(node.questions.map(q => [q.name, answerFor(state, node.name, q)]));
+  const probeMap: Probes = {};
+  for (const node of Object.values(flow.nodes)) {
+    if (node.kind === "judge")
+      judge[node.name] = Object.fromEntries(node.questions.map(q => [q.name, answerFor(state, node.name, q)]));
+    else if (node.kind === "probe")
+      probeMap[node.name] = probeEntryFor(state, node);
+  }
   const mock = mockAdapter({ judge, usage: { inputTokens: 0, outputTokens: 0, cost: 0 } });
   const adapter: JudgmentAdapter = {
     provider: "local", defaultModel: flow.pricedModels ? undefined : "local",
     async judge(req) { return { ...await mock.judge(req), provider: "local", model: req.model ?? "local" }; },
   };
-  try { return { trace: (await runFlow(flow, state.input, { adapter })).trace }; }
-  catch (error) { return { error: (error as Error).message }; }
+  const probe = mockProbeAdapter(probeMap);
+  return { adapter, probe };
+}
+
+type SimResult = { trace?: ExecutionTrace; checkpoint?: Checkpoint; resumed?: boolean; error?: string };
+
+async function preview(state: State): Promise<SimResult> {
+  const flow = state.flow!;
+  const { adapter, probe } = localAdapters(state, flow);
+  try {
+    const out = await startFlow(flow, state.input, { adapter, probe, runId: "playground", now: "2027-01-01T00:00:00Z" });
+    return out.status === "suspended"
+      ? { trace: out.trace, checkpoint: out.checkpoint }
+      : { trace: out.trace };
+  } catch (error) { return { error: (error as Error).message }; }
 }
 
 function adoptAnswers(state: State, trace: ExecutionTrace) {
@@ -293,7 +332,7 @@ export function mount(builtInExamples: Example[]) {
   const savedChoice = Number(loadStorage<number>(PROVIDER_KEY, 0));
   let choice = Number.isInteger(savedChoice) && savedChoice >= 0 && savedChoice < MODELS.length ? savedChoice : 0;
   let apiKey = loadApiKey(MODELS[choice].provider);
-  let sim: { trace?: ExecutionTrace; error?: string } | undefined;
+  let sim: SimResult | undefined;
   let seq = 0;
   let running: AbortController | undefined;
   let refSpan: { line: number; endLine?: number } | undefined;
@@ -333,13 +372,21 @@ export function mount(builtInExamples: Example[]) {
         const title = flowTitleFromSource(src, ex.title);
         ex.title = title;
         const inputType = st?.flow?.input ?? (() => { const r = compileFlow(src); return r.ok ? r.flow.input : undefined; })();
-        return { id: ex.id, title, source: src, input: sessionOnly(st?.input ?? ex.input, inputType), judge: st?.judge ?? (ex.script.judge as Answers ?? {}) };
+        return {
+          id: ex.id, title, source: src, input: sessionOnly(st?.input ?? ex.input, inputType),
+          judge: st?.judge ?? (ex.script.judge as Answers ?? {}),
+          ...(st?.probe && Object.keys(st.probe).length ? { probe: st.probe } : {}),
+        };
       });
       for (const ex of builtInExamples) {
         const st = states.get(ex.id);
         if (!st) continue;
-        const edited = st.source !== ex.source || JSON.stringify(st.input) !== JSON.stringify(ex.input);
-        if (edited) edits[ex.id] = { source: st.source, input: sessionOnly(st.input, st.flow?.input), judge: st.judge };
+        const edited = st.source !== ex.source || JSON.stringify(st.input) !== JSON.stringify(ex.input)
+          || JSON.stringify(st.probe) !== JSON.stringify(normalizeProbes(ex.script.probe));
+        if (edited) edits[ex.id] = {
+          source: st.source, input: sessionOnly(st.input, st.flow?.input), judge: st.judge,
+          ...(Object.keys(st.probe).length ? { probe: st.probe } : {}),
+        };
         else delete edits[ex.id];
       }
       savedWs.edits = edits;
@@ -368,11 +415,42 @@ export function mount(builtInExamples: Example[]) {
   function hideTip() { ftip.hidden = true; }
 
   const trace = () => active.live ?? sim?.trace;
+  const activeCheckpoint = () => active.live ? active.liveCheckpoint : sim?.checkpoint;
+  async function doResume(input: ResumeInput) {
+    const state = active;
+    const ckpt = activeCheckpoint();
+    if (!state.flow || !ckpt || hasErrors(state)) return;
+    const n = ++seq;
+    const { adapter, probe } = localAdapters(state, state.flow);
+    const nextDay = new Date(Date.parse(ckpt.suspendedAt || "2027-01-01T00:00:00Z") + 86400_000).toISOString();
+    try {
+      const out = await resumeFlow(state.flow, ckpt, input, { adapter, probe, now: nextDay });
+      if (n !== seq || state !== active) return;
+      state.live = undefined;
+      state.liveCheckpoint = undefined;
+      state.liveError = undefined;
+      sim = out.status === "suspended"
+        ? { trace: out.trace, checkpoint: out.checkpoint, resumed: true }
+        : { trace: out.trace, resumed: true };
+      board.replay();
+      board.update(host());
+      renderRun();
+      renderStatus();
+    } catch (error) {
+      if (n !== seq || state !== active) return;
+      sim = { trace: sim?.trace, checkpoint: ckpt, resumed: true, error: (error as Error).message };
+      renderStatus();
+    }
+  }
+
   const host = (): Host => ({
     flow: active.flow!,
     input: active.input,
     trace: hasErrors(active) ? undefined : trace(),
+    checkpoint: hasErrors(active) ? undefined : activeCheckpoint(),
+    resumed: Boolean(sim?.resumed),
     answer: (node, q) => answerFor(active, node, q),
+    probeEntry: node => probeEntryFor(active, node),
     setInput(name, value) {
       if (value === undefined) delete active.input[name];
       else active.input[name] = value;
@@ -383,6 +461,18 @@ export function mount(builtInExamples: Example[]) {
       (active.judge[node] ??= {})[question] = answer;
       persistWorkspace();
       touched();
+    },
+    setProbe(node, entry) {
+      active.probe[node] = entry;
+      persistWorkspace();
+      touched();
+    },
+    resume(input) { void doResume(input); },
+    restart() { touched(); },
+    eventPreset(eventName, payloadType) {
+      const preset = EVENT_PRESETS[active.base.id]?.[eventName];
+      if (preset !== undefined) return clone(preset);
+      return payloadType ? initialValue(payloadType) : undefined;
     },
     dice: randomize,
     highlightLines(span) {
@@ -500,9 +590,16 @@ export function mount(builtInExamples: Example[]) {
     const options = { apiKey, model };
     const adapter = provider === "openrouter" ? openRouterAdapter(options)
       : provider === "openai" ? openAIAdapter(options) : geminiAdapter(options);
+    const { probe } = localAdapters(state, state.flow);
     try {
-      const result = await jevy(state.source, state.input, { adapter, model, signal: controller.signal });
-      if (!controller.signal.aborted) { state.live = result.trace; adoptAnswers(state, result.trace); persistWorkspace(); board.replay(); }
+      const result = await startFlow(state.flow, state.input, { adapter, probe, model, signal: controller.signal, runId: "playground" });
+      if (!controller.signal.aborted) {
+        state.live = result.trace;
+        state.liveCheckpoint = result.status === "suspended" ? result.checkpoint : undefined;
+        adoptAnswers(state, result.trace);
+        persistWorkspace();
+        board.replay();
+      }
     } catch (error) {
       if (!controller.signal.aborted) state.liveError = (error as Error).message;
     } finally {
@@ -515,6 +612,7 @@ export function mount(builtInExamples: Example[]) {
     running?.abort();
     running = undefined;
     active.live = undefined;
+    active.liveCheckpoint = undefined;
     active.liveError = undefined;
     renderRun();
   }
@@ -595,20 +693,30 @@ export function mount(builtInExamples: Example[]) {
     if (active.liveError) { statusEl.textContent = active.liveError; statusEl.classList.add("err"); return; }
     if (sim?.error && !active.live) { statusEl.textContent = sim.error; statusEl.classList.add("err"); return; }
     if (!t) { statusEl.textContent = ""; return; }
+    const ckpt = activeCheckpoint();
+    const formatReceipt = (tr: ExecutionTrace) => ckpt
+      ? `${formatTrace(tr)}\n\n── Checkpoint ──\n${JSON.stringify(ckpt, null, 2)}`
+      : formatTrace(tr);
     if (active.live) {
       const steps = t.steps.filter(s => s.kind === "judge" || s.kind === "escalate");
       const estimated = steps.some(s => s.usage?.costEstimated);
       const model = steps.map(s => s.responseModel ?? s.model).find(Boolean) ?? MODELS[choice].model;
       const failure = steps.map(s => s.kind === "judge" ? s.failure?.code : s.kind === "escalate" ? s.errorCode : undefined).find(Boolean);
-      statusEl.textContent = [ms(t.totalLatencyMs),
+      statusEl.textContent = [
+        ...(ckpt ? [`suspended · ${ckpt.currentNode}`] : []),
+        ms(t.totalLatencyMs),
         t.totalCostUsd === null ? "cost unknown" : money(t.totalCostUsd) + (estimated ? " est." : ""),
-        model.split("/").pop()!, ...(failure ? [`error: ${failure}`] : [])].join(" · ");
+        model.split("/").pop()!, ...(failure ? [`error: ${failure}`] : []),
+      ].join(" · ");
       statusEl.classList.add("live");
       if (failure) statusEl.classList.add("err");
+    } else if (ckpt) {
+      statusEl.textContent = `suspended · ${ckpt.currentNode} · ${ckpt.resumes} resumes`;
+      statusEl.classList.add("live");
     } else {
       statusEl.textContent = `${ms(t.totalLatencyMs)} · $0`;
     }
-    $("trace").textContent = formatTrace(t);
+    $("trace").textContent = formatReceipt(t);
   }
 
   const openTrace = (open: boolean) => {
@@ -617,7 +725,10 @@ export function mount(builtInExamples: Example[]) {
     if (open) {
       hideTip();
       const t = trace();
-      $("trace").textContent = t ? formatTrace(t) : "Nothing has run yet.";
+      const ckpt = activeCheckpoint();
+      $("trace").textContent = t
+        ? (ckpt ? `${formatTrace(t)}\n\n── Checkpoint ──\n${JSON.stringify(ckpt, null, 2)}` : formatTrace(t))
+        : "Nothing has run yet.";
     }
   };
   traceBtn.addEventListener("click", e => { e.stopPropagation(); openTrace(tracePop.hidden); });
@@ -833,6 +944,7 @@ export function mount(builtInExamples: Example[]) {
     const chosen = state.deck[state.order[state.cursor]];
     state.input = clone(chosen.input);
     state.judge = clone(chosen.judge);
+    state.probe = clone(chosen.probe ?? {});
     for (const answers of Object.values(state.judge)) for (const a of Object.values(answers))
       if (a.type === "bool") a.p = Number(Math.min(0.99, Math.max(0.01, a.p + (Math.random() - 0.5) * 0.04)).toFixed(2));
     unsync();

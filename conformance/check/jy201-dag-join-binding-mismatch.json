@@ -1,0 +1,21 @@
+{
+  "description": "DAG join drops burst-local bindings with mismatched types",
+  "source": "flow BadJoin 1.0.0 {}\ninput { f: boolean }\noutput: string\nstart -> g\nguard g { when input.f -> p1 else -> p2 }\nprobe p1 { source: \"a\" params: {} returns: { s: string } as v on error -> return \"e\" then -> j }\nprobe p2 { source: \"b\" params: {} returns: { n: number } as v on error -> return \"e\" then -> j }\nleaf j { return v.s }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY201",
+        "message": "\"v\" is out of scope",
+        "span": {
+          "line": 8,
+          "col": 17,
+          "endLine": 8,
+          "endCol": 18
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

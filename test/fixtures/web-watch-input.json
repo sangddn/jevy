@@ -1,0 +1,6 @@
+{
+  "query": "restored 70mm print screening San Francisco",
+  "condition": "A screening of the restored 70mm print is announced in San Francisco",
+  "cadence_seconds": 86400,
+  "deadline_at": "2027-01-31T00:00:00Z"
+}

@@ -1,11 +1,12 @@
 // One-tap scenarios per example. The first comes from the test fixtures at build time;
 // these follow it. `input` patches the fixture input, `judge` replaces the simulated answers.
-import type { MockAnswer } from "../src/adapters/mock.js";
+import type { MockAnswer, MockProbeEntry } from "../src/adapters/mock.js";
 
 export interface ScenarioSpec {
   label: string;
   input: Record<string, unknown>;
   judge: Record<string, Record<string, MockAnswer>>;
+  probe?: Record<string, MockProbeEntry>;
 }
 
 const bool = (p: number): MockAnswer => ({ type: "bool", p });
@@ -24,11 +25,26 @@ const SCRATCHED_TABLE = { ...svg(`<rect x="8" y="22" width="48" height="8" rx="2
 
 export const FIXTURE_LABELS: Record<string, string> = {
   completion: "Independent review",
+  "web-watch": "Quiet first poll (suspends)",
   pager: "EU checkout outage",
   inbox: "Courier waiting",
   pr: "Tiny tested fix",
   support: "Cracked mug refund",
   claim: "Cracked lamp, attached photo",
+};
+
+export const EVENT_PRESETS: Record<string, Record<string, unknown>> = {
+  "web-watch": {
+    monitor_batch: {
+      items: [{
+        url: "https://status.example.test/releases/2-0",
+        title: "v2.0 general availability",
+        snippet: "Version 2.0 is now generally available across all production regions.",
+        seen_at: "2027-01-05T14:00:00Z",
+      }],
+      next_cursor: "cursor-2027-01-05",
+    },
+  },
 };
 
 export const MORE_SCENARIOS: Record<string, ScenarioSpec[]> = {
@@ -43,6 +59,39 @@ export const MORE_SCENARIOS: Record<string, ScenarioSpec[]> = {
     { label: "Confident family conflict", input: {}, judge: { independence: { different_family: bool(0.03), substantive: bool(0.52) } } },
     { label: "Uncertain evidence", input: {}, judge: { independence: { different_family: bool(0.98), substantive: bool(0.52) } } },
     { label: "No linked change", input: { change: null }, judge: {} },
+  ],
+  "web-watch": [
+    {
+      label: "Evidence arrives on poll",
+      input: {},
+      probe: {
+        fetch: {
+          value: {
+            items: [{
+              url: "https://status.example.test/releases/2-0",
+              title: "Release 2.0 is live",
+              snippet: "The 2.0 release is now live for all accounts.",
+              seen_at: "2027-01-04T09:15:00Z",
+            }],
+            next_cursor: "cursor-2027-01-04",
+          },
+          usage: { cost: 0.002 },
+        },
+      },
+      judge: { assess: { matched: bool(0.95) } },
+    },
+    {
+      label: "Transient source timeout",
+      input: {},
+      probe: { fetch: { status: "error", code: "timeout", retryable: true } },
+      judge: { assess: { matched: bool(0.94) } },
+    },
+    {
+      label: "Fatal probe error",
+      input: {},
+      probe: { fetch: { status: "error", code: "unsupported", retryable: false } },
+      judge: { assess: { matched: bool(0.94) } },
+    },
   ],
   pager: [
     { label: "Old deploy (tier 1)", input: { deploy_age_min: 240 },

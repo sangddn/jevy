@@ -1,4 +1,4 @@
-import { branchTargets, type CompiledFlow } from "./check.js";
+import { branchTargets, isRepeatingEdge, type CompiledFlow } from "./check.js";
 import { returnId, type ExecutionTrace } from "./runtime.js";
 
 const label = (name: string) => '"' + name.replace(/["&<>`]/g, char => `&#${char.charCodeAt(0)};`) + '"';
@@ -11,8 +11,9 @@ export function toMermaid(flow: CompiledFlow, options?: { trace?: ExecutionTrace
   const active = new Set<string>();
   const styledLinks: number[] = [];
   let nextLink = 0;
-  const writeLink = (from: string, to: string, edge?: string, traversed = false) => {
-    lines.push(`  ${from} -->${edge ? `|${label(edge)}| ` : " "}${to}`);
+  const writeLink = (from: string, to: string, edge?: string, traversed = false, dashed = false) => {
+    const arrow = dashed ? "-.->" : "-->";
+    lines.push(`  ${from} ${arrow}${edge ? `|${label(edge)}| ` : " "}${to}`);
     if (traversed) styledLinks.push(nextLink);
     nextLink++;
   };
@@ -24,7 +25,11 @@ export function toMermaid(flow: CompiledFlow, options?: { trace?: ExecutionTrace
     if (visited || path.some(step => step.nodeId === node.name)) active.add(name);
     const title = label(node.name);
     if (node.kind === "leaf") { lines.push(`  ${name}((${title}))`); continue; }
-    const shape = node.kind === "guard" ? `{${title}}` : node.kind === "judge" ? `([${title}])` : `{{${title}}}`;
+    const shape = node.kind === "guard" ? `{${title}}`
+      : node.kind === "judge" ? `([${title}])`
+      : node.kind === "probe" ? `[/${title}/]`
+      : node.kind === "wait" ? `[[${title}]]`
+      : `{{${title}}}`;
     lines.push(`  ${name}${shape}`);
     branchTargets(node).forEach(({ edge, target }, index) => {
       const to = target.kind === "goto" ? id.get(target.name)! : `${name}r${index}`;
@@ -41,7 +46,7 @@ export function toMermaid(flow: CompiledFlow, options?: { trace?: ExecutionTrace
       const targetId = target.kind === "goto" ? target.name : returnId(node.name, edge);
       const traversed = branch === edge && visited !== undefined && "next" in visited && visited.next === targetId;
       if (traversed) active.add(to);
-      writeLink(name, to, edge, traversed);
+      writeLink(name, to, edge, traversed, isRepeatingEdge(node, edge));
     });
   }
   if (active.size) {

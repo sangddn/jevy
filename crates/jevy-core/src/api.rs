@@ -7,7 +7,7 @@
 //! (`{ source, input, options, responses }`); each step recompiles the flow and replays the
 //! recorded responses, which is cheap for DAG-shaped flows and leaves no handles to free.
 
-use crate::check::{check_flow, CompilePolicy};
+use crate::check::{check_flow, is_resume_compatible, CompilePolicy};
 use crate::eval::{EvalError, Session, SessionOptions, Step};
 use crate::json::{get, object, stringify};
 use crate::normalize::{normalize, QuestionSpec};
@@ -76,8 +76,13 @@ fn replay(session: &Value) -> Step {
         Ok(flow) => flow,
         Err(diagnostics) => return Step::Failed(EvalError::Compile { diagnostics }),
     };
-    let input = get(session, "input").cloned().unwrap_or(Value::Null);
-    let mut run = Session::new(flow, &input, options);
+    let mut run = if let Some(checkpoint) = get(session, "checkpoint") {
+        let resume = get(session, "resume").cloned().unwrap_or(Value::Null);
+        Session::resume(flow, checkpoint, &resume, options)
+    } else {
+        let input = get(session, "input").cloned().unwrap_or(Value::Null);
+        Session::new(flow, &input, options)
+    };
     let mut step = run.step();
     for response in get(session, "responses").and_then(Value::as_array).into_iter().flatten() {
         step = run.supply_json(response);
@@ -130,4 +135,51 @@ pub fn step_session_json(session_json: &str, response_json: &str) -> String {
         _ => return argument_error("session.responses must be an array"),
     }
     envelope(Value::Object(session))
+}
+
+/// Resumes a suspended flow from a checkpoint and wakeup input: `{ session, step }`.
+pub fn resume_session_json(
+    source: &str,
+    checkpoint_json: &str,
+    resume_json: &str,
+    options_json: Option<&str>,
+) -> String {
+    let checkpoint = match parse_json("checkpoint", checkpoint_json) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let resume = match parse_json("resume", resume_json) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    let options = match optional_json("options", options_json) {
+        Ok(Value::Null) => object(Vec::<(String, Value)>::new()),
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    envelope(object([
+        ("source", Value::from(source)),
+        ("checkpoint", checkpoint),
+        ("resume", resume),
+        ("options", options),
+        ("responses", Value::Array(Vec::new())),
+    ]))
+}
+
+/// Checks whether `new_source` can safely resume checkpoints persisted by `old_source`.
+/// Returns `{ ok, reasons }` or `{ error: ... }` if either source fails to compile.
+pub fn is_resume_compatible_json(old_source: &str, new_source: &str, policy_json: Option<&str>) -> String {
+    let policy = match optional_json("policy", policy_json) {
+        Ok(value) => CompilePolicy::from_json(&value),
+        Err(error) => return error,
+    };
+    let old_flow = match crate::compile(old_source, &policy) {
+        Ok(flow) => flow,
+        Err(diagnostics) => return stringify(&Step::Failed(EvalError::Compile { diagnostics }).to_json()),
+    };
+    let new_flow = match crate::compile(new_source, &policy) {
+        Ok(flow) => flow,
+        Err(diagnostics) => return stringify(&Step::Failed(EvalError::Compile { diagnostics }).to_json()),
+    };
+    stringify(&is_resume_compatible(&old_flow, &new_flow).to_json())
 }

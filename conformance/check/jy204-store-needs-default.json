@@ -1,0 +1,21 @@
+{
+  "description": "Store fields require defaults",
+  "source": "flow S 1.0.0 {}\ninput { x: string }\nstore { n: number }\noutput: number\nstart -> done\nleaf done { return store.n }",
+  "expected": {
+    "ok": false,
+    "diagnostics": [
+      {
+        "code": "JY204",
+        "message": "Store field \"n\" requires a default",
+        "span": {
+          "line": 3,
+          "col": 9,
+          "endLine": 3,
+          "endCol": 10
+        },
+        "severity": "error"
+      }
+    ],
+    "analysis": null
+  }
+}

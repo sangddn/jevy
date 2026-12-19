@@ -57,6 +57,39 @@ export interface EscalationResponse extends ProviderMetadata {
   content: string;
 }
 
+export type ProbeErrorCode =
+  | "source_error" | "timeout" | "rate_limited" | "network"
+  | "bad_json" | "schema_violation" | "unsupported" | "aborted";
+
+export const PROBE_ERROR_CODES: readonly ProbeErrorCode[] = [
+  "source_error", "timeout", "rate_limited", "network",
+  "bad_json", "schema_violation", "unsupported", "aborted",
+];
+
+export interface ProbeRequest {
+  nodeId: string;
+  source: string;
+  params: Record<string, unknown>;
+  schema: object;
+  dataCollection: "deny" | "allow";
+  /** Deterministic per-attempt key: sha256([runId, flowName, nodeId, resumes, params]). */
+  idempotencyKey: string;
+  signal?: AbortSignal;
+}
+
+export type ProbeOutcome =
+  | { status: "ok"; value: unknown; receiptId?: string }
+  | { status: "error"; code: ProbeErrorCode; message?: string; retryable?: boolean; receiptId?: string };
+
+export interface ProbeResponse extends ProviderMetadata {
+  outcome: ProbeOutcome;
+}
+
+export interface ProbeAdapter {
+  readonly provider?: string;
+  probe(request: ProbeRequest): Promise<ProbeResponse>;
+}
+
 export interface EscalationAdapter {
   readonly provider?: string;
   readonly defaultModel?: string;

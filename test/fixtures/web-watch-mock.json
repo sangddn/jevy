@@ -1,0 +1,16 @@
+{
+  "probe": {
+    "fetch": {
+      "value": {
+        "items": [],
+        "next_cursor": "cursor-2027-01-01"
+      },
+      "usage": { "cost": 0.002 }
+    }
+  },
+  "judge": {
+    "assess": {
+      "matched": { "type": "bool", "p": 0.94 }
+    }
+  }
+}

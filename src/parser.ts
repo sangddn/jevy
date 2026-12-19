@@ -1,4 +1,4 @@
-import { BUILTINS, RESERVED, type Arm, type Entry, type Expr, type Field, type Named, type Program, type Question, type RawNode, type Routing, type Scalar, type State, type Target, type TypeExpr } from "./ast.js";
+import { BUILTINS, RESERVED, type Arm, type Entry, type Expr, type Field, type Located, type Named, type Program, type Question, type RawNode, type Routing, type Scalar, type State, type Target, type TypeExpr, type WaitEvent } from "./ast.js";
 import { SyntaxDiagnostic, type Span } from "./diagnostics.js";
 import { lex, type Token } from "./lexer.js";
 
@@ -112,6 +112,7 @@ class Parser {
       switch (name) {
         case "model": case "escalate_model": return this.prop(name, () => this.string());
         case "max_calls": case "max_cost_usd": case "max_scan_items": case "max_state_tokens":
+        case "max_probes": case "max_resumes":
           return this.prop(name, () => this.number());
         case "data_collection": return this.prop(name, () => {
           if (!this.at("deny") && !this.at("allow")) this.error('"deny" or "allow"');
@@ -129,6 +130,7 @@ class Parser {
     }
     this.expect("input");
     const input = this.fields();
+    const store = this.eat("store") ? this.fields() : undefined;
     this.expect("output");
     const output = this.outputType();
     const bindings: Entry<Expr>[] = [];
@@ -148,7 +150,13 @@ class Parser {
       if (this.peek().kind === "EOF") break;
       nodes.push(this.node());
     }
-    return { ...flow, version, header, types, input, output, ...(bindings.length ? { bindings } : {}), start, nodes };
+    return {
+      ...flow, version, header, types, input,
+      ...(store ? { store } : {}),
+      output,
+      ...(bindings.length ? { bindings } : {}),
+      start, nodes,
+    };
   }
 
   private fields(): Field[] {
@@ -202,7 +210,7 @@ class Parser {
   }
 
   private node(): RawNode {
-    if (!["guard", "leaf", "judge", "escalate"].some(k => this.at(k))) this.error("node declaration");
+    if (!["guard", "leaf", "judge", "escalate", "probe", "wait"].some(k => this.at(k))) this.error("node declaration");
     const kind = this.take().text;
     const node = this.name(true);
     this.expect("{");
@@ -212,6 +220,96 @@ class Parser {
       result = { ...node, kind, target: this.target() };
     } else if (kind === "guard") {
       result = { ...node, kind, arms: this.finishArms() };
+    } else if (kind === "probe") {
+      const source = this.prop("source", () => this.string());
+      this.eat(",");
+      this.expect("params"); this.expect(":");
+      const params = this.state(false);
+      this.eat(",");
+      this.expect("returns"); this.expect(":");
+      const returns = this.type();
+      const bind = this.eat("as") ? this.name() : undefined;
+      this.eat(",");
+      let error: Target | undefined, errorBind: Named | undefined, then: Target | undefined;
+      for (let i = 0; i < 2; i++) {
+        if (this.at("on") && !error) {
+          this.take();
+          this.expect("error");
+          if (this.eat("as")) errorBind = this.name();
+          error = this.arrow();
+        } else if (this.at("then") && !then) {
+          this.take();
+          then = this.arrow();
+        } else break;
+      }
+      if (!error) this.error('"on error"');
+      if (!then) this.error('"then"');
+      result = {
+        ...node, kind: "probe", source, params, returns,
+        ...(bind ? { bind } : {}),
+        ...(errorBind ? { errorBind } : {}),
+        error, then,
+      };
+    } else if (kind === "wait") {
+      let afterSeconds: Entry<Expr> | undefined, deadline: Entry<Expr> | undefined;
+      while (this.at("after_seconds") || this.at("deadline")) {
+        if (this.at("after_seconds")) {
+          if (afterSeconds) this.error("unique after_seconds", "JY004");
+          afterSeconds = this.prop("after_seconds", () => this.expr());
+        } else {
+          if (deadline) this.error("unique deadline", "JY004");
+          deadline = this.prop("deadline", () => this.expr());
+        }
+        this.eat(",");
+      }
+      let timer: (Located & { target: Target }) | undefined;
+      let onDeadline: (Located & { target: Target }) | undefined;
+      let limit: (Located & { target: Target }) | undefined;
+      let cancel: (Located & { target: Target }) | undefined;
+      const events: WaitEvent[] = [];
+      while (this.at("on")) {
+        const onSpan = this.take().span;
+        if (this.eat("timer")) {
+          if (timer) this.error("unique on timer", "JY009");
+          const target = this.arrow();
+          timer = { span: this.span(onSpan), target };
+        } else if (this.eat("deadline")) {
+          if (onDeadline) this.error("unique on deadline", "JY009");
+          const target = this.arrow();
+          onDeadline = { span: this.span(onSpan), target };
+        } else if (this.eat("limit")) {
+          if (limit) this.error("unique on limit", "JY009");
+          const target = this.arrow();
+          limit = { span: this.span(onSpan), target };
+        } else if (this.eat("cancel")) {
+          if (cancel) this.error("unique on cancel", "JY009");
+          const target = this.arrow();
+          cancel = { span: this.span(onSpan), target };
+        } else if (this.eat("event")) {
+          const evName = this.string(false);
+          let bind: Named | undefined, type: TypeExpr | undefined;
+          if (this.eat("as")) {
+            bind = this.name();
+            this.expect(":");
+            type = this.type();
+          }
+          const target = this.arrow();
+          events.push({ span: this.span(onSpan), name: evName, ...(bind ? { bind, type } : {}), target });
+        } else {
+          this.error('"timer", "event", "deadline", "limit", or "cancel"');
+        }
+      }
+      if (!cancel) this.error('"on cancel"');
+      result = {
+        ...node, kind: "wait",
+        ...(afterSeconds ? { afterSeconds } : {}),
+        ...(deadline ? { deadline } : {}),
+        ...(timer ? { timer } : {}),
+        events,
+        ...(onDeadline ? { onDeadline } : {}),
+        ...(limit ? { limit } : {}),
+        cancel,
+      };
     } else {
       const model = this.at("model") && !this.questionAhead() ? this.prop("model", () => this.string()) : undefined;
       this.expect("state");
@@ -304,10 +402,21 @@ class Parser {
       const expr = this.expr();
       return { kind: "return", expr, span: this.span(span) };
     }
-    return { kind: "goto", ...this.name(true) };
+    const target = this.name(true);
+    if (this.at("with") && this.at("{", 1)) {
+      this.take();
+      this.expect("{");
+      const updates = this.list("}", () => {
+        const key = this.name();
+        this.expect(":");
+        return { ...key, value: this.expr() };
+      }, true);
+      return { kind: "goto", ...target, updates, span: this.span(target.span) };
+    }
+    return { kind: "goto", ...target };
   }
 
-  private state(): State {
+  private state(nonempty = true): State {
     if (this.eat("[")) return this.list("]", () => {
       const root = this.expect("input");
       this.expect(".");
@@ -315,13 +424,13 @@ class Parser {
       const base: Expr = { kind: "name", name: "input", span: root.span };
       const value: Expr = { kind: "field", base, name: key.name, span: this.span(root.span) };
       return { ...key, value };
-    }, true);
+    }, nonempty);
     this.expect("{");
     return this.list("}", () => {
       const key = this.name();
       this.expect(":");
       return { ...key, value: this.expr() };
-    }, true);
+    }, nonempty);
   }
 
   private questionAhead(): boolean {
@@ -392,14 +501,24 @@ class Parser {
   }
 
   private cmp(): Expr {
-    const left = this.coalesce();
+    const left = this.add();
     let op = this.peek().text;
     if (this.at("not") && this.at("in", 1)) {
       this.take(); this.take(); op = "not in";
     } else if (["==", "!=", "<", "<=", ">", ">=", "in"].some(p => this.at(p))) this.take();
     else return left;
-    const right = this.coalesce();
+    const right = this.add();
     return { kind: "binary", op, left, right, span: this.span(left.span) };
+  }
+
+  private add(): Expr {
+    let left = this.coalesce();
+    while (this.at("+") || this.at("-")) {
+      const op = this.take().text;
+      const right = this.coalesce();
+      left = { kind: "binary", op, left, right, span: this.span(left.span) };
+    }
+    return left;
   }
 
   private coalesce(): Expr { return this.chain(() => this.post(), "??"); }

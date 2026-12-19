@@ -67,7 +67,9 @@ export interface QuestionType {
 
 export interface Scope {
   input: Type;
+  store?: Type;
   bindings?: ReadonlyMap<string, Type>;
+  locals?: ReadonlyMap<string, Type>;
   row?: { name: string; type: Type };
   answer?: Type;
   questions?: ReadonlyMap<string, QuestionType>;
@@ -98,13 +100,14 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
         ? here("JY202", "Number is not finite") : literalType(expr.value);
     case "name": {
       const type = expr.name === "answer" ? scope.answer : expr.name === scope.row?.name
-        ? scope.row.type : scope.bindings?.get(expr.name) ?? scope.questions?.get(expr.name)?.label;
+        ? scope.row.type : scope.locals?.get(expr.name) ?? scope.bindings?.get(expr.name) ?? scope.questions?.get(expr.name)?.label;
       return type ? refined(type) : here("JY201", `"${expr.name}" is out of scope`);
     }
     case "field": {
       const question = expr.base.kind === "name" ? scope.questions?.get(expr.base.name) : undefined;
       const base = question?.fields ?? (expr.base.kind === "name" && expr.base.name === "input"
-        ? scope.input : child(expr.base));
+        ? scope.input : expr.base.kind === "name" && expr.base.name === "store" && scope.store
+          ? scope.store : child(expr.base));
       if (question && expr.name === "expected" && question.levels === undefined)
         return here("JY202", ".expected is only available on a score question");
       if (members(base).some(member => isMediaKind(member.kind))) return here("JY202", "Media values have no fields");
@@ -126,7 +129,8 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
       if (!members(list).every(m => m.kind === "array"))
         return here("JY202", "Collection predicates require an array");
       const name = expr.variable.name;
-      if (scope.questions?.has(name) || scope.bindings?.has(name))
+      if (scope.questions?.has(name) || scope.bindings?.has(name) || scope.locals?.has(name)
+        || (scope.store && name === "store"))
         return here("JY201", "Row variable shadows an existing name");
       const item = arrayItem(list);
       const predicate = infer(expr.predicate, { ...scope, row: { name, type: item } }, report, known);
@@ -172,6 +176,10 @@ export function infer(expr: Expr, scope: Scope, report: Report, known: ReadonlyS
       const b = child(right, op === "and" ? outcomes(left, known)[0]
         : op === "or" ? outcomes(left, known)[1] : known);
       if (op === "??") return union([withoutNull(a), ...(hasNull(a) ? [b] : [])]);
+      if (op === "+" || op === "-") {
+        need(a, NUMBER, left); need(b, NUMBER, right);
+        return NUMBER;
+      }
       if (op === "and" || op === "or") {
         need(a, BOOLEAN, left); need(b, BOOLEAN, right);
         return BOOLEAN;
@@ -250,10 +258,16 @@ export class UncertainRead {
   constructor(readonly question: string) {}
 }
 
+export class ArithmeticOverflowError extends Error {
+  constructor() { super("Arithmetic overflow"); }
+}
+
 export interface EvalScope {
   unresolved?: ReadonlySet<string>;
   input: unknown;
+  store?: unknown;
   bindings?: ReadonlyMap<string, unknown>;
+  locals?: ReadonlyMap<string, unknown>;
   row?: { name: string; value: unknown };
   answer?: unknown;
   questions?: Readonly<Record<string, { label: unknown }>>;
@@ -269,9 +283,11 @@ export function evaluate(expr: Expr, scope: EvalScope): unknown {
     case "literal": return expr.value;
     case "name":
       if (expr.name === scope.row?.name) return scope.row.value;
+      if (scope.locals?.has(expr.name)) return scope.locals.get(expr.name);
       if (scope.bindings?.has(expr.name)) return scope.bindings.get(expr.name);
       if (scope.unresolved?.has(expr.name)) throw new UncertainRead(expr.name);
-      return expr.name === "input" ? scope.input : expr.name === "answer" ? scope.answer
+      return expr.name === "input" ? scope.input : expr.name === "store" ? scope.store
+        : expr.name === "answer" ? scope.answer
         : scope.questions && Object.hasOwn(scope.questions, expr.name) ? scope.questions[expr.name].label : null;
     case "field": {
       const base = expr.base;
@@ -320,6 +336,16 @@ export function evaluate(expr: Expr, scope: EvalScope): unknown {
         case "!=": return !same(a, b);
         case "in": return (b as unknown[]).some(item => same(a, item));
         case "not in": return !(b as unknown[]).some(item => same(a, item));
+        case "+": {
+          const out = (a as number) + (b as number);
+          if (!Number.isFinite(out)) throw new ArithmeticOverflowError();
+          return out;
+        }
+        case "-": {
+          const out = (a as number) - (b as number);
+          if (!Number.isFinite(out)) throw new ArithmeticOverflowError();
+          return out;
+        }
         case "<": return (a as number) < (b as number);
         case "<=": return (a as number) <= (b as number);
         case ">": return (a as number) > (b as number);

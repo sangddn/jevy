@@ -4,7 +4,7 @@
 //! Numbers must match exactly, except for a 1e-12 relative tolerance that absorbs ULP-level
 //! differences between platform `log2` implementations in entropy.
 
-use jevy_core::api::{start_session_json, step_session_json};
+use jevy_core::api::{resume_session_json, start_session_json, step_session_json};
 use jevy_core::{check_flow, compile, normalize, parse_flow, CompilePolicy, QuestionSpec, Session, SessionOptions, Step};
 use serde_json::{Map, Value};
 use std::fs;
@@ -136,12 +136,37 @@ fn expected_outcome(case: &Value) -> Value {
     expected
 }
 
-/// Drives a session the way a host would: look up the scripted response for each request.
+fn next_response<'a>(case: &'a Value, node: &str, counts: &mut Map<String, Value>) -> &'a Value {
+    let entry = case["responses"]
+        .get(node)
+        .unwrap_or_else(|| panic!("{}: no scripted response for {node}", case["name"]));
+    if let Some(arr) = entry.as_array() {
+        let idx = counts.get(node).and_then(Value::as_u64).unwrap_or(0) as usize;
+        counts.insert(node.to_owned(), Value::from((idx + 1) as u64));
+        &arr[idx.min(arr.len() - 1)]
+    } else {
+        entry
+    }
+}
+
+/// Strips `flowHash` from suspended checkpoints in conformance comparison (TS and Rust hash their own AST representations).
+fn strip_flow_hash(mut cp: Value) -> Value {
+    if let Some(obj) = cp.as_object_mut() {
+        obj.remove("flowHash");
+    }
+    cp
+}
+
+/// Drives a session the way a host would: look up the scripted response for each request, and replay any `resumes`.
 fn drive(source: &str, case: &Value, options: &Value) -> Value {
-    let flow = compile(source, &CompilePolicy::default()).expect("eval fixtures compile");
-    let mut session = Session::new(flow, &case["input"], SessionOptions::from_json(options));
+    let policy = options.get("policy").map(CompilePolicy::from_json).unwrap_or_default();
+    let flow = std::sync::Arc::new(compile(source, &policy).expect("eval fixtures compile"));
+    let opts = SessionOptions::from_json(options);
+    let mut session = Session::new(flow.clone(), &case["input"], opts.clone());
     let mut step = session.step();
     let mut seen = Map::new();
+    let mut counts = Map::new();
+    let mut resumes = case.get("resumes").and_then(Value::as_array).into_iter().flatten().peekable();
     loop {
         let node = match &step {
             Step::NeedJudgment(request) => {
@@ -152,12 +177,24 @@ fn drive(source: &str, case: &Value, options: &Value) -> Value {
                 note_media(&mut seen, &request.to_json());
                 request.node_id.clone()
             }
+            Step::NeedProbe(request) => request.node_id.clone(),
+            Step::Suspended { checkpoint, trace } => {
+                if let Some(wakeup) = resumes.next() {
+                    session = Session::resume(flow.clone(), &checkpoint.to_json(), wakeup, opts.clone());
+                    step = session.step();
+                    continue;
+                }
+                return outcome(
+                    serde_json::json!({ "status": "suspended", "checkpoint": strip_flow_hash(checkpoint.to_json()), "trace": trace.to_json() }),
+                    seen,
+                );
+            }
             Step::Done { output, trace } => {
                 return outcome(serde_json::json!({ "output": output, "trace": trace.to_json() }), seen);
             }
             Step::Failed(error) => return outcome(serde_json::json!({ "error": error.to_json() }), seen),
         };
-        let response = case["responses"].get(&node).unwrap_or_else(|| panic!("{}: no scripted response for {node}", case["name"]));
+        let response = next_response(case, &node, &mut counts);
         step = session.supply_json(response);
     }
 }
@@ -167,15 +204,33 @@ fn drive_json(source: &str, case: &Value, options: &Value) -> Value {
     let mut envelope: Value =
         serde_json::from_str(&start_session_json(source, &case["input"].to_string(), Some(&options.to_string()))).unwrap();
     let mut seen = Map::new();
+    let mut counts = Map::new();
+    let mut resumes = case.get("resumes").and_then(Value::as_array).into_iter().flatten().peekable();
     loop {
         let step = envelope["step"].clone();
         match step["status"].as_str().unwrap() {
             "done" => return outcome(serde_json::json!({ "output": step["output"], "trace": step["trace"] }), seen),
             "failed" => return outcome(serde_json::json!({ "error": step["error"] }), seen),
+            "suspended" => {
+                if let Some(wakeup) = resumes.next() {
+                    envelope = serde_json::from_str(&resume_session_json(
+                        source,
+                        &step["checkpoint"].to_string(),
+                        &wakeup.to_string(),
+                        Some(&options.to_string()),
+                    ))
+                    .unwrap();
+                    continue;
+                }
+                return outcome(
+                    serde_json::json!({ "status": "suspended", "checkpoint": strip_flow_hash(step["checkpoint"].clone()), "trace": step["trace"] }),
+                    seen,
+                );
+            }
             _ => {
                 note_media(&mut seen, &step["request"]);
                 let node = step["request"]["nodeId"].as_str().unwrap();
-                let response = &case["responses"][node];
+                let response = next_response(case, node, &mut counts);
                 envelope =
                     serde_json::from_str(&step_session_json(&envelope["session"].to_string(), &response.to_string())).unwrap();
             }

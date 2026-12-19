@@ -173,7 +173,7 @@ impl Parser {
             let name = p.peek()?.text;
             match name.as_str() {
                 "model" | "escalate_model" => p.prop(&name, |p| Ok(HeaderValue::Str(p.string(true)?))),
-                "max_scan_items" | "max_calls" | "max_cost_usd" | "max_state_tokens" => {
+                "max_scan_items" | "max_calls" | "max_probes" | "max_resumes" | "max_cost_usd" | "max_state_tokens" => {
                     p.prop(&name, |p| Ok(HeaderValue::Num(p.number()?)))
                 }
                 "data_collection" => p.prop(&name, |p| {
@@ -195,6 +195,7 @@ impl Parser {
         }
         self.expect("input")?;
         let input = self.fields()?;
+        let store = if self.eat("store")? { Some(self.fields()?) } else { None };
         self.expect("output")?;
         let output = self.output_type()?;
         let mut bindings = Vec::new();
@@ -216,7 +217,7 @@ impl Parser {
             }
             nodes.push(self.node()?);
         }
-        Ok(Program { name: flow.name, span: flow.span, version, header, types, input, output, bindings, start, nodes })
+        Ok(Program { name: flow.name, span: flow.span, version, header, types, input, store, output, bindings, start, nodes })
     }
 
     fn fields(&mut self) -> Parse<Vec<Field>> {
@@ -305,7 +306,7 @@ impl Parser {
 
     fn node(&mut self) -> Parse<Node> {
         let mut known = false;
-        for kind in ["guard", "leaf", "judge", "escalate"] {
+        for kind in ["guard", "leaf", "judge", "escalate", "probe", "wait"] {
             known |= self.at(kind)?;
         }
         if !known {
@@ -322,6 +323,101 @@ impl Parser {
                 NodeKind::Leaf { target: self.target()? }
             }
             "guard" => NodeKind::Guard { arms: self.arms()? },
+            "probe" => {
+                let source = self.prop("source", |p| p.string(true))?;
+                self.eat(",")?;
+                self.expect("params")?;
+                self.expect(":")?;
+                let params = self.state_with(false)?;
+                self.eat(",")?;
+                self.expect("returns")?;
+                self.expect(":")?;
+                let returns = self.ty()?;
+                let bind = if self.eat("as")? { Some(self.name()?) } else { None };
+                self.eat(",")?;
+                let (mut error, mut error_bind, mut then) = (None, None, None);
+                for _ in 0..2 {
+                    if self.at("on")? && error.is_none() {
+                        self.take()?;
+                        self.expect("error")?;
+                        if self.eat("as")? {
+                            error_bind = Some(self.name()?);
+                        }
+                        error = Some(self.arrow()?);
+                    } else if self.at("then")? && then.is_none() {
+                        self.take()?;
+                        then = Some(self.arrow()?);
+                    } else {
+                        break;
+                    }
+                }
+                let Some(error) = error else { return self.error("\"on error\"") };
+                let Some(then) = then else { return self.error("\"then\"") };
+                NodeKind::Probe { source, params, returns, bind, error_bind, error, then }
+            }
+            "wait" => {
+                let (mut after_seconds, mut deadline) = (None, None);
+                while self.at("after_seconds")? || self.at("deadline")? {
+                    if self.at("after_seconds")? {
+                        if after_seconds.is_some() {
+                            return self.error_with("unique after_seconds", "JY004");
+                        }
+                        after_seconds = Some(self.prop("after_seconds", |p| p.expr())?);
+                    } else {
+                        if deadline.is_some() {
+                            return self.error_with("unique deadline", "JY004");
+                        }
+                        deadline = Some(self.prop("deadline", |p| p.expr())?);
+                    }
+                    self.eat(",")?;
+                }
+                let (mut timer, mut on_deadline, mut limit, mut cancel) = (None, None, None, None);
+                let mut events = Vec::new();
+                while self.at("on")? {
+                    let on_span = self.take()?.span;
+                    if self.eat("timer")? {
+                        if timer.is_some() {
+                            return self.error_with("unique on timer", "JY009");
+                        }
+                        let target = self.arrow()?;
+                        timer = Some(WaitArm { span: self.span(on_span), target });
+                    } else if self.eat("deadline")? {
+                        if on_deadline.is_some() {
+                            return self.error_with("unique on deadline", "JY009");
+                        }
+                        let target = self.arrow()?;
+                        on_deadline = Some(WaitArm { span: self.span(on_span), target });
+                    } else if self.eat("limit")? {
+                        if limit.is_some() {
+                            return self.error_with("unique on limit", "JY009");
+                        }
+                        let target = self.arrow()?;
+                        limit = Some(WaitArm { span: self.span(on_span), target });
+                    } else if self.eat("cancel")? {
+                        if cancel.is_some() {
+                            return self.error_with("unique on cancel", "JY009");
+                        }
+                        let target = self.arrow()?;
+                        cancel = Some(WaitArm { span: self.span(on_span), target });
+                    } else if self.eat("event")? {
+                        let ev_name = self.string(false)?;
+                        let (bind, ty) = if self.eat("as")? {
+                            let bind = self.name()?;
+                            self.expect(":")?;
+                            let ty = self.ty()?;
+                            (Some(bind), Some(ty))
+                        } else {
+                            (None, None)
+                        };
+                        let target = self.arrow()?;
+                        events.push(WaitEvent { span: self.span(on_span), name: ev_name, bind, ty, target });
+                    } else {
+                        return self.error("\"timer\", \"event\", \"deadline\", \"limit\", or \"cancel\"");
+                    }
+                }
+                let Some(cancel) = cancel else { return self.error("\"on cancel\"") };
+                NodeKind::Wait { after_seconds, deadline, timer, events, on_deadline, limit, cancel }
+            }
             _ => {
                 let model = if self.at("model")? && !self.question_ahead()? {
                     Some(self.prop("model", |p| p.string(true))?)
@@ -445,12 +541,27 @@ impl Parser {
             return Ok(Target { kind: TargetKind::Return(expr), span: self.span(span) });
         }
         let name = self.name_allowing(true)?;
-        Ok(Target { kind: TargetKind::Goto(name.name), span: name.span })
+        if self.at("with")? && self.at_ahead("{", 1)? {
+            self.take()?;
+            self.expect("{")?;
+            let updates = self.list("}", true, |p| {
+                let key = p.name()?;
+                p.expect(":")?;
+                Ok(Entry { name: key.name, span: key.span, value: p.expr()? })
+            })?;
+            let span = self.span(name.span);
+            return Ok(Target { kind: TargetKind::Goto { name: name.name, updates }, span });
+        }
+        Ok(Target { kind: TargetKind::Goto { name: name.name, updates: Vec::new() }, span: name.span })
     }
 
     fn state(&mut self) -> Parse<Vec<Entry<Expr>>> {
+        self.state_with(true)
+    }
+
+    fn state_with(&mut self, nonempty: bool) -> Parse<Vec<Entry<Expr>>> {
         if self.eat("[")? {
-            return self.list("]", true, |p| {
+            return self.list("]", nonempty, |p| {
                 let root = p.expect("input")?;
                 p.expect(".")?;
                 let key = p.name()?;
@@ -463,7 +574,7 @@ impl Parser {
             });
         }
         self.expect("{")?;
-        self.list("}", true, |p| {
+        self.list("}", nonempty, |p| {
             let key = p.name()?;
             p.expect(":")?;
             Ok(Entry { name: key.name, span: key.span, value: p.expr()? })
@@ -584,7 +695,7 @@ impl Parser {
     }
 
     fn cmp(&mut self) -> Parse<Expr> {
-        let left = self.coalesce()?;
+        let left = self.add()?;
         let op = if self.at("not")? && self.at_ahead("in", 1)? {
             self.take()?;
             self.take()?;
@@ -605,9 +716,20 @@ impl Parser {
                 None => return Ok(left),
             }
         };
-        let right = self.coalesce()?;
+        let right = self.add()?;
         let span = self.span(left.span);
         Ok(Expr { kind: ExprKind::Binary { op, left: Box::new(left), right: Box::new(right) }, span })
+    }
+
+    fn add(&mut self) -> Parse<Expr> {
+        let mut left = self.coalesce()?;
+        while self.at("+")? || self.at("-")? {
+            let op = self.take()?.text;
+            let right = self.coalesce()?;
+            let span = self.span(left.span);
+            left = Expr { kind: ExprKind::Binary { op, left: Box::new(left), right: Box::new(right) }, span };
+        }
+        Ok(left)
     }
 
     fn coalesce(&mut self) -> Parse<Expr> {

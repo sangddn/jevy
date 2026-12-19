@@ -12,6 +12,7 @@ pub const DEFAULT_CHAT_MODEL: &str = "openai/gpt-6-luna";
 pub enum RateKind {
     Decisions,
     Chat,
+    Probe,
 }
 
 impl RateKind {
@@ -19,6 +20,7 @@ impl RateKind {
         match self {
             RateKind::Decisions => "decisions",
             RateKind::Chat => "chat",
+            RateKind::Probe => "probe",
         }
     }
 }
@@ -30,35 +32,62 @@ pub struct PricingRate {
     pub input_per_m: f64,
     pub cached_input_per_m: Option<f64>,
     pub output_per_m: f64,
+    pub per_call_usd: f64,
     /// Reference latency for static estimates, not a runtime bound.
     pub p95_ms: f64,
 }
 
 impl PricingRate {
     const fn new(kind: RateKind, input_per_m: f64, cached: Option<f64>, output_per_m: f64, p95_ms: f64) -> Self {
-        PricingRate { kind: Some(kind), input_per_m, cached_input_per_m: cached, output_per_m, p95_ms }
+        PricingRate { kind: Some(kind), input_per_m, cached_input_per_m: cached, output_per_m, per_call_usd: 0.0, p95_ms }
     }
 
-    /// Reads `{ kind, inputPerM, cachedInputPerM?, outputPerM, p95Ms }`. Missing or non-numeric
-    /// values become NaN so `find_rate` rejects them, as the reference does.
+    pub const fn probe(per_call_usd: f64, p95_ms: f64) -> Self {
+        PricingRate { kind: Some(RateKind::Probe), input_per_m: 0.0, cached_input_per_m: None, output_per_m: 0.0, per_call_usd, p95_ms }
+    }
+
+    /// Reads `{ kind, inputPerM, cachedInputPerM?, outputPerM, p95Ms }` or `{ kind: "probe", perCallUsd, p95Ms? }`.
     pub fn from_json(value: &Value) -> Self {
         let n = |key: &str| get(value, key).and_then(Value::as_f64).unwrap_or(f64::NAN);
         let kind = match get(value, "kind").and_then(Value::as_str) {
             Some("decisions") => Some(RateKind::Decisions),
             Some("chat") => Some(RateKind::Chat),
+            Some("probe") => Some(RateKind::Probe),
             _ => None,
         };
+        if kind == Some(RateKind::Probe) {
+            let p95 = match get(value, "p95Ms") {
+                None => 100.0,
+                Some(v) => v.as_f64().unwrap_or(f64::NAN),
+            };
+            return PricingRate {
+                kind,
+                input_per_m: 0.0,
+                cached_input_per_m: None,
+                output_per_m: 0.0,
+                per_call_usd: n("perCallUsd"),
+                p95_ms: p95,
+            };
+        }
         let cached = get(value, "cachedInputPerM").map(|v| v.as_f64().unwrap_or(f64::NAN));
         PricingRate {
             kind,
             input_per_m: n("inputPerM"),
             cached_input_per_m: cached,
             output_per_m: n("outputPerM"),
+            per_call_usd: 0.0,
             p95_ms: n("p95Ms"),
         }
     }
 
     pub fn to_json(&self) -> Value {
+        if self.kind == Some(RateKind::Probe) {
+            return object([
+                ("kind", Value::from("probe")),
+                ("perCallUsd", num(self.per_call_usd)),
+                ("p95Ms", num(self.p95_ms)),
+            ]);
+        }
         let mut fields = vec![
             ("kind", Value::from(self.kind.map_or("unknown", RateKind::as_str))),
             ("inputPerM", num(self.input_per_m)),
@@ -129,6 +158,11 @@ fn undated(model: &str) -> String {
 }
 
 pub fn find_rate(pricing: &PricingTable, model: &str, kind: RateKind) -> Option<PricingRate> {
+    if kind == RateKind::Probe {
+        let rate = lookup(pricing, model)?;
+        let valid = rate.per_call_usd.is_finite() && rate.per_call_usd >= 0.0 && rate.p95_ms.is_finite() && rate.p95_ms >= 0.0;
+        return (rate.kind == Some(RateKind::Probe) && valid).then(|| rate.clone());
+    }
     let key = undated(model);
     let rate = lookup(pricing, model).or_else(|| lookup(pricing, &key))?;
     let valid = [rate.input_per_m, rate.output_per_m, rate.p95_ms, rate.cached_input_per_m.unwrap_or(0.0)]

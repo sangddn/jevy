@@ -2,8 +2,11 @@
 // so every glyph keeps the textarea's monospace advance and the caret never drifts.
 
 const KEYWORDS = new Set([
-  "flow", "let", "first", "any", "type", "input", "output", "start", "guard", "judge", "escalate", "leaf", "route", "match", "when",
-  "else", "return", "on", "uncertain", "error", "and", "or", "not", "in", "state", "options", "levels",
+  "flow", "let", "first", "any", "type", "input", "store", "output", "start",
+  "guard", "judge", "escalate", "probe", "wait", "leaf", "route", "match",
+  "when", "else", "return", "on", "uncertain", "error", "timer", "event",
+  "deadline", "limit", "cancel", "then", "with", "as", "and", "or", "not", "in",
+  "state", "source", "params", "returns", "after_seconds", "options", "levels",
 ]);
 const TYPES = new Set(["string", "number", "boolean", "bool", "choice", "score"]);
 const LITERALS = new Set(["true", "false", "null"]);

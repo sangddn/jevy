@@ -28,11 +28,13 @@ pub mod parser;
 pub mod pricing;
 pub mod types;
 
-pub use check::{check_flow, compile_flow, CheckResult, CompilePolicy, CompiledFlow, StaticAnalysis};
+pub use check::{check_flow, compile_flow, is_resume_compatible, CheckResult, CompilePolicy, CompiledFlow, ResumeCompatibility, StaticAnalysis};
 pub use diagnostics::{Diagnostic, Severity, Span};
 pub use eval::{
-    EscalateRequest, EscalationResponse, EvalError, JudgmentRequest, JudgmentResponse, ResponseMeta, Session,
-    SessionOptions, Step, Trace,
+    compute_probe_idempotency_key, compute_wait_token, Checkpoint, CheckpointUsage, EscalateRequest,
+    EscalationResponse, EvalError, JudgmentRequest, JudgmentResponse, ProbeRequest, ProbeResponse,
+    ResponseMeta, ResumeInput, ResumeTrigger, ResumeTriggerEvent, Session, SessionOptions, Step, Trace,
+    DEFAULT_MAX_CHECKPOINT_BYTES,
 };
 pub use normalize::{normalize, Observation, QuestionObservation, QuestionSpec};
 pub use parser::parse_flow;

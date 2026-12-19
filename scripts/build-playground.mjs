@@ -13,6 +13,7 @@ const catalog = [
   { id: "pager", title: "Pager Router", file: "pager-router", fixture: "pager" },
   { id: "pr", title: "PR Review Gate", file: "pr-review-gate", fixture: "pr" },
   { id: "completion", title: "Completion Gate", file: "completion-gate", fixture: "completion" },
+  { id: "web-watch", title: "Web Watch", file: "web-watch", fixture: "web-watch" },
   { id: "claim", title: "Claim Review", file: "claim-review", fixture: "claim" },
 ];
 

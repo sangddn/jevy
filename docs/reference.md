@@ -8,6 +8,7 @@ This document describes the `.jevy` language, static checker, local probability 
 flow <Name> <MAJOR.MINOR.PATCH> { <header-entries> }
 [type <Alias> = <TypeExpr>]*
 input  { <fields> }
+[store { <defaulted-fields> }]
 output: <TypeExpr>   // or record shorthand: output { <fields> }
 [let <name> = first(input.<path>, <row> => <predicate>)]*
 start -> <node-name>
@@ -23,6 +24,8 @@ Comments start with `//`. Commas between list entries are optional. String liter
 | `model` | `string` | Default model ID for `judge` nodes |
 | `escalate_model` | `string` | Default model ID for `escalate` nodes |
 | `max_calls` | positive integer | Static worst-case model-call cap (`JY401`) |
+| `max_probes` | positive integer | Static worst-case probe-call cap (`JY406`) |
+| `max_resumes` | positive integer | Static worst-case wait-resume cap; required for cyclic waits (`JY407`) |
 | `max_cost_usd` | positive number | Static worst-case reference-cost cap (`JY402`) |
 | `max_state_tokens` | positive integer | Oversize projected state raises `state_too_large` before a call |
 | `max_scan_items` | positive safe integer | Maximum length of each array used by `any` or `first` |
@@ -108,6 +111,52 @@ Calls a larger model when a flow explicitly delegates an edge case:
 
 Strict structured-output APIs require a JSON object at the schema root: record answers travel as-is, while non-record answers (scalars, arrays, unions) are wrapped in `{ "value": <answer> }` on the wire and unwrapped after validation. For a scalar `"x"`, `mockAdapter` scripts `{ value: "x" }`, and the Rust/C/Python/WASM session API accepts `{"content": "{\"value\":\"x\"}"}` or `{"value": {"value": "x"}}`.
 
+### `probe <name>`
+Calls a host-provided read-only `ProbeAdapter` over an explicit `params:` allowlist and strictly validates the returned JSON against `returns:`.
+
+```jevy
+probe fetch {
+  source: "web_search"
+  params: { query: input.query, cursor: store.cursor }
+  returns: Batch as batch          // `as <var>` optional; defaults to the node name
+  on error as err -> handle_error  // `as <err>` optional; binds { code, retryable }
+  then -> check_empty
+}
+```
+
+- Only fields listed in `params:` leave the process; `data_collection` and a deterministic `idempotencyKey = sha256([runId, flowName, nodeId, resumes, params])` travel on `ProbeRequest`.
+- Returned values are validated strictly against `returns:` (schema failures route to `on error` with `code: "schema_violation"`, `retryable: false`).
+- Burst-local bindings from `probe` (`then` / `on error`) and `wait` (`on event`) survive through downstream synchronous nodes and converge at DAG joins via exact-type intersection (same name and equal type). All burst-local bindings clear when crossing a `wait` suspension.
+- Under `max_cost_usd`, probes require a `"probe:<source>"` entry (`{ kind: "probe", perCallUsd, p95Ms? }`) in `policy.pricing` (`JY403`).
+
+### `wait <name>` and durable `store`
+Suspends a flow into a pure JSON `Checkpoint` (`checkpointVersion: 1`, `flowName`, `flowVersion`, `flowHash`, `runId?`, `currentNode`, `input`, `store`, `resumes`, `usage`, `resumeTrigger`, `suspendedAt`, `waitToken`) so hosts can pause across days without holding a process or VM.
+
+```jevy
+store {
+  checks: number = 0
+  errors: number = 0
+  cursor: string? = null
+}
+
+wait rest {
+  after_seconds: input.cadence_seconds
+  deadline: input.deadline_at
+  on timer -> fetch
+  on event "monitor_batch" as batch: Batch -> check_empty
+  on deadline -> finish_expired
+  on limit -> finish_expired
+  on cancel -> return { status: "cancelled", checks: store.checks, errors: store.errors, evidence: [] }
+}
+```
+
+- Every `store` field requires a literal default and cannot contain media (`JY204`). Update fields atomically on transitions with `-> target with { checks: store.checks + 1 }`.
+- `wait` requires `on cancel` and at least one wakeup arm (`on timer` paired with `after_seconds`, or one or more uniquely named `on event` arms). `deadline` pairs with `on deadline`.
+- Removing repeating wakeup edges (`on timer`, `on event`) must leave a strict DAG (`JY101`). Cyclic waits require `on limit` (`JY108`) and `max_resumes` (`JY407`).
+- `resumes` increments only on `timer` and `event` wakeups (never on `deadline`, `cancel`, or `limit`). Once `resumes >= max_resumes`, entering `wait` takes `on limit` synchronously without suspending.
+- Runtime fails closed on non-positive/non-finite `after_seconds` (`invalid_wait`), invalid ISO-8601 `deadline` (`invalid_wait`), or checkpoints larger than `maxCheckpointBytes` (default 64 KiB, `checkpoint_too_large`).
+- Use `startFlow` / `resumeFlow` in TypeScript (`Session::resume` / `resume_session_json` in Rust/Python/WASM/C) and `isResumeCompatible(oldFlow, newFlow)` to verify safe in-place upgrades of sleeping flows.
+
 ### `leaf <name>`
 Optional terminal node returning an output value, e.g. `leaf done { return "ticket" }` or `leaf done { return { action: "ticket", priority: 2 } }`. Targets in `guard`, `judge`, and `match` may also inline `return <expr>` directly; `leaf` is mainly useful when sharing a multi-field output record across several branches.
 
@@ -118,8 +167,9 @@ Precedence from lowest to highest:
 2. `and`
 3. `not`
 4. `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`
-5. `??`
-6. `.field`
+5. `+`, `-` (finite numbers; runtime overflow fails closed with `arithmetic_overflow`)
+6. `??`
+7. `.field`
 
 Built-in functions:
 - `starts_with(str, prefix) -> boolean`
@@ -173,6 +223,7 @@ A question passes its thresholds iff `confidence >= min_confidence` (when set) a
 | `JY105` | error | `min_confidence`/`min_margin` cannot affect routing |
 | `JY106` | error | Question lacks `default`, `on uncertain`, or `on error` |
 | `JY107` | warning | Arm follows unconditional `when true` |
+| `JY108` | error | Incomplete `wait` contract (missing wakeup, mismatched `after_seconds`/`deadline`, or cyclic `wait` without `on limit`) |
 | `JY201` | error | Out-of-scope identifier or unknown field |
 | `JY202` | error | Type error in expression or `when` condition |
 | `JY203` | error | Un-narrowed optional (`T?`) value |
@@ -183,6 +234,8 @@ A question passes its thresholds iff `confidence >= min_confidence` (when set) a
 | `JY402` | error | Estimated worst-case cost exceeds `max_cost_usd` |
 | `JY403` / `JY404` | error / warning | Model lacks valid pricing with / without a USD cap |
 | `JY405` | error | Unbounded scan or unsafe total predicate count |
+| `JY406` | error | Worst-case probe count exceeds `max_probes` |
+| `JY407` | error | Worst-case resumes exceed `max_resumes` or cyclic `wait` lacks `max_resumes` |
 | `JY501` | warning | Prompt strings are literal and do not interpolate |
 | `JY502` | warning | Score question has >10 levels (rejected by OpenAI Luna) |
 

@@ -24,7 +24,7 @@ await build({ entryPoints: [join(root, "src", "index.ts")], bundle: true, format
   outfile: bundle, logLevel: "silent" });
 const jevy = await import(pathToFileURL(bundle).href);
 await rm(temp, { recursive: true, force: true });
-const { AdapterError, checkFlow, mockAdapter, normalizeAnswer, runFlow, compileFlow,
+const { AdapterError, checkFlow, mockAdapter, normalizeAnswer, resumeFlow, runFlow, startFlow, compileFlow,
   FlowExecutionError, FlowInputError } = jevy;
 
 const read = path => readFile(join(root, path), "utf8");
@@ -40,7 +40,7 @@ async function emit(dir, name, value) {
 // Shared sources, mirroring test/support.ts so fixtures track the reference test suite.
 const catalog = [
   ["support-triage", "support"], ["inbox-triage", "inbox"], ["pr-review-gate", "pr"], ["pager-router", "pager"],
-  ["claim-review", "claim"], ["completion-gate", "completion"],
+  ["claim-review", "claim"], ["completion-gate", "completion"], ["web-watch", "web-watch"],
 ];
 const examples = Object.fromEntries(await Promise.all(catalog.map(async ([file, prefix]) => [file, {
   file, source: await read(`examples/${file}.jevy`),
@@ -383,6 +383,25 @@ check("jy002-ordered-duplicate", "Reject two handler positions", ordered.replace
 check("jy002-ordered-first", "Require an earlier arm", ordered.replace("when high or low -> return true", ""));
 check("jy403-capped-host", "Capped route needs pricing", ordered, { maxCostUsd: 1, model: "unknown" });
 
+// 0.5.0 durable watch, probe, store, wait, and arithmetic checks.
+const webWatch = examples["web-watch"];
+const watchPricing = { "probe:web_search": { kind: "probe", perCallUsd: 0.002, p95Ms: 180 } };
+const cappedWatch = webWatch.source.replace("max_resumes: 29", "max_resumes: 29\n  max_cost_usd: 0.25");
+check("durable-watch-priced", "Web watch passes max_cost_usd when probe pricing is supplied", cappedWatch, { pricing: watchPricing });
+check("jy403-unpriced-probe", "max_cost_usd rejects an unpriced probe source", cappedWatch);
+check("jy406-max-probes", "Worst path exceeding max_probes is rejected", webWatch.source.replace("max_probes: 30", "max_probes: 5"));
+check("jy407-cyclic-wait-needs-resumes", "Cyclic wait requires max_resumes", webWatch.source.replace("max_resumes: 29", ""));
+check("jy108-cyclic-wait-needs-limit", "Cyclic wait requires on limit", webWatch.source.replace("  on limit -> finish_expired\n", ""));
+check("jy009-duplicate-wait-event", "Duplicate event name on wait is rejected",
+  webWatch.source.replace('on event "monitor_batch" as batch: Batch -> check_empty',
+    'on event "monitor_batch" as batch: Batch -> check_empty\n  on event "monitor_batch" -> finish_expired'));
+check("jy101-wait-cancel-cycle", "Cycle through on cancel is rejected as synchronous",
+  webWatch.source.replace('on cancel -> return { status: "cancelled", checks: store.checks, errors: store.errors, evidence: [] }', "on cancel -> fetch"));
+check("jy204-store-needs-default", "Store fields require defaults",
+  `flow S 1.0.0 {}\ninput { x: string }\nstore { n: number }\noutput: number\nstart -> done\nleaf done { return store.n }`);
+check("jy201-dag-join-binding-mismatch", "DAG join drops burst-local bindings with mismatched types",
+  `flow BadJoin 1.0.0 {}\ninput { f: boolean }\noutput: string\nstart -> g\nguard g { when input.f -> p1 else -> p2 }\nprobe p1 { source: "a" params: {} returns: { s: string } as v on error -> return "e" then -> j }\nprobe p2 { source: "b" params: {} returns: { n: number } as v on error -> return "e" then -> j }\nleaf j { return v.s }`);
+
 for (const { name, description, source, policy } of checks) {
   const expected = plain(policy === undefined ? checkFlow(source) : checkFlow(source, policy));
   await emit("check", name, { description, source, ...(policy === undefined ? {} : { policy }), expected });
@@ -462,6 +481,21 @@ const scrub = value => Array.isArray(value) ? value.map(scrub)
   : value && typeof value === "object" ? Object.fromEntries(Object.entries(value)
     .filter(([key]) => !VOLATILE.has(key)).map(([key, child]) => [key, scrub(child)])) : value;
 
+function probeWire(entry, node) {
+  if ("status" in entry) return { provider: "mock", id: entry.receiptId ?? ("mock-probe-" + node), outcome: entry };
+  if ("error" in entry) return {
+    provider: "mock", id: entry.receiptId ?? ("mock-probe-" + node),
+    ...(entry.usage ? { usage: entry.usage } : {}),
+    outcome: { status: "error", code: entry.error, ...(entry.retryable !== undefined ? { retryable: entry.retryable } : {}),
+      ...(entry.receiptId ? { receiptId: entry.receiptId } : {}) },
+  };
+  return {
+    provider: entry.provider ?? "mock", id: entry.receiptId ?? ("mock-probe-" + node),
+    ...(entry.usage ? { usage: entry.usage } : {}),
+    outcome: { status: "ok", value: entry.value, ...(entry.receiptId ? { receiptId: entry.receiptId } : {}) },
+  };
+}
+
 /** Translate a mock script into explicit host responses keyed by node ID. */
 function responsesFor(script, nodes) {
   const responses = {};
@@ -478,18 +512,33 @@ function responsesFor(script, nodes) {
     else responses[node] = { provider: "mock", model: nodes[node]?.model ?? "mock", usage: script.usage ?? USAGE,
       content: JSON.stringify(value) };
   }
+  for (const [node, entry] of Object.entries(script.probe ?? {})) {
+    responses[node] = Array.isArray(entry) ? entry.map(e => probeWire(e, node)) : probeWire(entry, node);
+  }
   return responses;
 }
 
-async function evalCase(source, name, input, script, options = {}) {
-  const compiled = compileFlow(source);
+async function evalCase(source, name, input, script, options = {}, resumes = undefined) {
+  const compiled = compileFlow(source, options.policy);
   if (!compiled.ok) throw new Error(`${name}: ${JSON.stringify(compiled.diagnostics)}`);
   const flow = compiled.flow;
   const adapter = mockAdapter(script);
+  const runOpts = { adapter, ...(adapter.probe ? { probe: adapter.probe } : {}), ...options };
   let expected;
   try {
-    const { output, trace } = await runFlow(flow, input, { adapter, ...options });
-    expected = { output: plain(output), trace: scrub(plain(trace)) };
+    if (resumes !== undefined || Object.values(flow.nodes).some(n => n.kind === "wait")) {
+      let outcome = await startFlow(flow, input, runOpts);
+      const queue = [...(resumes ?? [])];
+      while (outcome.status === "suspended" && queue.length) {
+        outcome = await resumeFlow(flow, outcome.checkpoint, queue.shift(), runOpts);
+      }
+      expected = outcome.status === "suspended"
+        ? { status: "suspended", checkpoint: scrub(plain(outcome.checkpoint)), trace: scrub(plain(outcome.trace)) }
+        : { output: plain(outcome.output), trace: scrub(plain(outcome.trace)) };
+    } else {
+      const { output, trace } = await runFlow(flow, input, runOpts);
+      expected = { output: plain(output), trace: scrub(plain(trace)) };
+    }
   } catch (error) {
     if (error instanceof FlowInputError) expected = { error: { kind: "input", message: error.message, issues: plain(error.issues) } };
     else if (error instanceof FlowExecutionError) expected = { error: { kind: "execution", message: error.message, code: error.code, nodeId: error.nodeId } };
@@ -497,6 +546,7 @@ async function evalCase(source, name, input, script, options = {}) {
   }
   const requestMedia = Object.fromEntries(adapter.calls.filter(call => call.media).map(call => [call.nodeId, plain(call.media)]));
   return { name, input, ...(Object.keys(options).length ? { options } : {}),
+    ...(resumes?.length ? { resumes } : {}),
     responses: responsesFor(script, flow.nodes), ...(Object.keys(requestMedia).length ? { requestMedia } : {}), expected };
 }
 
@@ -607,12 +657,74 @@ evalFiles.push(["claim-review", claim.source, [
 for (const [file, source, rows] of evalFiles) {
   const base = examples[file].input;
   const cases = [];
-  for (const [name, overrides, script, options] of rows) {
+  for (const [name, overrides, script, options, resumes] of rows) {
     const input = plain({ ...base, ...overrides });
-    cases.push(await evalCase(source, name, input, script, options));
+    cases.push(await evalCase(source, name, input, script, options, resumes));
   }
   await emit("eval", file, { description: `Runs of examples/${file}.jevy`, source, options: { model: "mock", escalationModel: "mock", provider: "mock" }, cases });
 }
+
+// Durable web-watch multi-burst conformance cases (matching waitToken, idempotencyKey, store, usage, limits).
+const watchItem = {
+  url: "https://example.org/screening",
+  title: "Restored 70mm print opens Friday in San Francisco",
+  snippet: "One week engagement starting January 10.",
+  seen_at: "2027-01-03T10:00:00Z",
+};
+const watchOpts = { runId: "watch-conformance-1", now: "2027-01-01T00:00:00Z", probeProvider: "mock" };
+const watchCases = [
+  await evalCase(webWatch.source, "initial empty poll suspends with deterministic waitToken and store",
+    webWatch.input, webWatch.script, watchOpts),
+  await evalCase(webWatch.source, "empty poll then retryable error then push event match",
+    webWatch.input,
+    {
+      probe: {
+        fetch: [
+          { value: { items: [], next_cursor: "c1" }, usage: { cost: 0.002 } },
+          { error: "source_error", retryable: true, usage: { cost: 0.002 } },
+        ],
+      },
+      judge: { assess: { matched: bool(0.96) } },
+    },
+    watchOpts,
+    [
+      { kind: "timer" },
+      { kind: "event", name: "monitor_batch", payload: { items: [watchItem], next_cursor: "c2" }, eventId: "run_99" },
+    ]),
+  await evalCase(webWatch.source, "permanent probe error fails fast via on error as err",
+    webWatch.input, { probe: { fetch: { error: "unsupported", retryable: false } } }, watchOpts),
+  await evalCase(webWatch.source, "schema violation on probe routes to on error as non-retryable",
+    webWatch.input, { probe: { fetch: { value: { wrong: true } } } }, watchOpts),
+  await evalCase(webWatch.source, "all-error watch reports source_error on deadline",
+    webWatch.input, { probe: { fetch: { error: "timeout", retryable: true } } }, watchOpts, [{ kind: "deadline" }]),
+  await evalCase(webWatch.source, "cancel returns cancelled without incrementing resumes",
+    webWatch.input, webWatch.script, watchOpts, [{ kind: "cancel" }]),
+  await evalCase(webWatch.source, "invalid ISO deadline fails closed with invalid_wait",
+    { ...webWatch.input, deadline_at: "2027-02-30T00:00:00Z" }, webWatch.script, watchOpts),
+  await evalCase(webWatch.source, "non-positive cadence fails closed with invalid_wait",
+    { ...webWatch.input, cadence_seconds: 0 }, webWatch.script, watchOpts),
+  await evalCase(webWatch.source, "oversized checkpoint fails closed with checkpoint_too_large",
+    webWatch.input, webWatch.script, { ...watchOpts, maxCheckpointBytes: 64 }),
+  await evalCase(webWatch.source, "malformed event payload fails closed with input error",
+    webWatch.input, webWatch.script, watchOpts, [{ kind: "event", name: "monitor_batch", payload: { items: "bad" } }]),
+];
+await emit("eval", "web-watch", {
+  description: "Runs of examples/web-watch.jevy (probe, store, wait, resume, fail-closed guards)",
+  source: webWatch.source,
+  options: { model: "mock", escalationModel: "mock", provider: "mock" },
+  cases: watchCases,
+});
+
+const smallWatch = webWatch.source.replace("max_resumes: 29", "max_resumes: 1");
+await emit("eval", "edge-durable-limit", {
+  description: "Edge semantics: max_resumes limit and arithmetic overflow",
+  source: smallWatch,
+  options: { model: "mock", escalationModel: "mock", provider: "mock" },
+  cases: [
+    await evalCase(smallWatch, "second cycle takes on limit synchronously",
+      webWatch.input, webWatch.script, watchOpts, [{ kind: "timer" }]),
+  ],
+});
 
 // Edge semantics shared by every host: defaults, failure precedence, escalation, and scalar outputs.
 const defaultRoute = simple.replace('right: "Right" } }', 'right: "Right" } min_confidence: 0.8 default: right }');

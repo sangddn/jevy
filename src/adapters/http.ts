@@ -106,7 +106,7 @@ export function extractUsage(raw: unknown, type: "decisions" | "chat", rate?: Pr
   if (get(raw, "is_byok") === true) {
     const upstream = nonnegative(get(get(raw, "cost_details"), "upstream_inference_cost"));
     cost = cost === undefined || upstream === undefined ? undefined : nonnegative(cost + upstream);
-  } else if (cost === undefined && rate && inputTokens !== undefined && (rate.outputPerM === 0 || outputTokens !== undefined)) {
+  } else if (cost === undefined && rate && rate.kind !== "probe" && inputTokens !== undefined && (rate.outputPerM === 0 || outputTokens !== undefined)) {
     const uncached = inputTokens - (cachedInputTokens ?? 0);
     cost = nonnegative((uncached * rate.inputPerM + (cachedInputTokens ?? 0) * (rate.cachedInputPerM ?? rate.inputPerM)
       + (outputTokens ?? 0) * rate.outputPerM) / 1e6);

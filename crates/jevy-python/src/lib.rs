@@ -37,6 +37,20 @@ fn step_session_json(session_json: &str, response_json: &str) -> String {
     api::step_session_json(session_json, response_json)
 }
 
+/// `resume_session_json(source, checkpoint_json, resume_json, options_json=None) -> str`
+#[pyfunction]
+#[pyo3(signature = (source, checkpoint_json, resume_json, options_json=None))]
+fn resume_session_json(source: &str, checkpoint_json: &str, resume_json: &str, options_json: Option<&str>) -> String {
+    api::resume_session_json(source, checkpoint_json, resume_json, options_json)
+}
+
+/// `is_resume_compatible_json(old_source, new_source, policy_json=None) -> str`
+#[pyfunction]
+#[pyo3(signature = (old_source, new_source, policy_json=None))]
+fn is_resume_compatible_json(old_source: &str, new_source: &str, policy_json: Option<&str>) -> String {
+    api::is_resume_compatible_json(old_source, new_source, policy_json)
+}
+
 #[pymodule]
 fn _jevy(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", jevy_core::VERSION)?;
@@ -45,5 +59,7 @@ fn _jevy(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(normalize_json, m)?)?;
     m.add_function(wrap_pyfunction!(start_session_json, m)?)?;
     m.add_function(wrap_pyfunction!(step_session_json, m)?)?;
+    m.add_function(wrap_pyfunction!(resume_session_json, m)?)?;
+    m.add_function(wrap_pyfunction!(is_resume_compatible_json, m)?)?;
     Ok(())
 }

@@ -139,8 +139,8 @@ const head = (x: number, y: number, dir: "right" | "up" | "down", color: string)
 
 // ── Flow model ─────────────────────────────────────────────────────────────
 
-type Decision = Extract<CompiledNode, { kind: "guard" | "judge" | "escalate" }>;
-type Step = Extract<TraceStep, { kind: "guard" | "judge" | "escalate" }>;
+type Decision = Extract<CompiledNode, { kind: "guard" | "judge" | "escalate" | "probe" | "wait" }>;
+type Step = Extract<TraceStep, { kind: "guard" | "judge" | "escalate" | "probe" | "wait" }>;
 type JudgeStep = Extract<TraceStep, { kind: "judge" }>;
 interface Dest { label: string; exit: boolean }
 interface Branch { edge: string; num: string; code: string; test?: Expr; dest: Dest }
@@ -205,7 +205,8 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
     last = step.nodeId;
   }
   const fired = (step: Step) => step.kind === "guard"
-    ? step.matchedArm === "else" ? "else" : `when ${step.matchedArm + 1}` : step.matchedBranch;
+    ? step.matchedArm === "else" ? "else" : `when ${step.matchedArm + 1}`
+    : step.kind === "wait" ? (step.suspended ? undefined : step.matchedBranch) : step.matchedBranch;
 
   const resolve = (target: Target, seen = new Set<string>()): Dest => {
     if (target.kind === "return") return { label: exitLabel(target.expr), exit: true };
@@ -233,7 +234,20 @@ function modelOf(flow: CompiledFlow, options: RenderOptions) {
     }
     let rows: Branch[] = [], specials: Branch[] = [];
     if (node.kind === "guard") rows = arms(node.arms);
-    else if (node.kind === "escalate") {
+    else if (node.kind === "probe") {
+      rows = [{ edge: "then", num: "1", code: `then (${node.source})`, dest: resolve(node.then) }];
+      specials = [{ edge: "on error", num: "", code: "on error", dest: resolve(node.error) }];
+    } else if (node.kind === "wait") {
+      let n = 1;
+      if (node.timer) rows.push({ edge: "on timer", num: String(n++), code: "on timer", dest: resolve(node.timer.target) });
+      for (const ev of node.events) {
+        const edge = `on event ${JSON.stringify(ev.name)}`;
+        rows.push({ edge, num: String(n++), code: edge, dest: resolve(ev.target) });
+      }
+      if (node.onDeadline) specials.push({ edge: "on deadline", num: "", code: "on deadline", dest: resolve(node.onDeadline.target) });
+      if (node.limit) specials.push({ edge: "on limit", num: "", code: "on limit", dest: resolve(node.limit.target) });
+      specials.push({ edge: "on cancel", num: "", code: "on cancel", dest: resolve(node.cancel.target) });
+    } else if (node.kind === "escalate") {
       rows = [{ edge: "then", num: "1", code: "then", dest: resolve(node.then) }];
       specials = [{ edge: "on error", num: "", code: "on error", dest: resolve(node.error) }];
     } else {
@@ -508,8 +522,8 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
     const x0 = 20, inner = w - 40;
     const step = g.step?.kind === "judge" ? g.step : undefined;
     const meta = !view.traced ? "1 call" : !g.step ? "not called"
-      : g.step.kind !== "guard" && !g.step.attempted ? "not called"
-        : g.step.kind !== "guard" && g.step.replayed ? "replayed" : "1 call";
+      : (g.step.kind === "judge" || g.step.kind === "escalate") && !g.step.attempted ? "not called"
+        : (g.step.kind === "judge" || g.step.kind === "escalate") && g.step.replayed ? "replayed" : "1 call";
     const errorCode = g.step?.kind === "judge" ? g.step.failure?.code : g.step?.kind === "escalate" ? g.step.errorCode : undefined;
     const dim = view.traced && meta === "not called";
     if (g.node.kind === "escalate") {
@@ -668,10 +682,15 @@ function renderCards(view: FlowView, sizes: Sizes, add: (s: string) => void, anc
     const total = rows.reduce((a, r) => a + r.h, 0);
     const routing = g.node.kind === "judge" ? g.node.routing : undefined;
     const tag = g.node.kind === "guard" ? `guard ${g.node.name}`
+      : g.node.kind === "probe" ? `probe ${g.node.name}`
+      : g.node.kind === "wait" ? `wait ${g.node.name}`
       : g.node.kind === "escalate" ? `then ${g.node.name}`
         : routing?.kind === "match" ? `match ${routing.question.name}`
           : view.models.length > 1 || view.groups.length > 1 ? `route ${g.node.name}` : "route";
-    const meta = g.node.kind === "escalate" ? "" : routing?.kind === "match" ? "one branch per option" : "first match wins";
+    const meta = g.node.kind === "escalate" ? ""
+      : g.node.kind === "probe" ? g.node.source
+      : g.node.kind === "wait" ? (g.step?.kind === "wait" && g.step.suspended ? "suspended" : "durable wait")
+      : routing?.kind === "match" ? "one branch per option" : "first match wins";
     return {
       h: HEAD + 20 + total + 20 + footH,
       draw(b) {
@@ -744,7 +763,7 @@ export function renderFlowSvg(flow: CompiledFlow, options: RenderOptions = {}): 
   const cards = renderCards(view, { code: tall ? 13.5 : 15, tall }, add, anchors, id);
   const rules = view.groups;
   const calls = view.models;
-  const called = (g: Group) => !view.traced || (g.step !== undefined && g.step.kind !== "guard" && g.step.attempted);
+  const called = (g: Group) => !view.traced || (g.step !== undefined && (g.step.kind === "judge" || g.step.kind === "escalate") && g.step.attempted);
   const signal = (on: boolean) => on ? C.path : C.off;
 
   const eyebrow = (x: number, y: number, num: string, label: string) =>

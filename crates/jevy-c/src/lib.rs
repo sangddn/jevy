@@ -107,6 +107,44 @@ pub unsafe extern "C" fn jevy_eval_step_json(session_json: *const c_char, respon
     })
 }
 
+/// Resumes a suspended flow from `checkpoint_json` and `resume_json`. `options_json` may be NULL.
+/// Returns `{ session, step }`.
+///
+/// # Safety
+/// `source`, `checkpoint_json`, and `resume_json` must be valid NUL-terminated strings; `options_json` must be NULL or one.
+#[no_mangle]
+pub unsafe extern "C" fn jevy_eval_resume_json(
+    source: *const c_char,
+    checkpoint_json: *const c_char,
+    resume_json: *const c_char,
+    options_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let source = arg("source", source, true)?.unwrap_or_default();
+        let checkpoint = arg("checkpoint_json", checkpoint_json, true)?.unwrap_or_default();
+        let resume = arg("resume_json", resume_json, true)?.unwrap_or_default();
+        Ok(api::resume_session_json(source, checkpoint, resume, arg("options_json", options_json, false)?))
+    })
+}
+
+/// Checks whether `new_source` can safely resume checkpoints persisted by `old_source`.
+/// `policy_json` may be NULL. Returns `{ ok, reasons }`.
+///
+/// # Safety
+/// `old_source` and `new_source` must be valid NUL-terminated strings; `policy_json` must be NULL or one.
+#[no_mangle]
+pub unsafe extern "C" fn jevy_is_resume_compatible_json(
+    old_source: *const c_char,
+    new_source: *const c_char,
+    policy_json: *const c_char,
+) -> *mut c_char {
+    guarded(|| {
+        let old_source = arg("old_source", old_source, true)?.unwrap_or_default();
+        let new_source = arg("new_source", new_source, true)?.unwrap_or_default();
+        Ok(api::is_resume_compatible_json(old_source, new_source, arg("policy_json", policy_json, false)?))
+    })
+}
+
 /// Releases a string returned by any `jevy_*_json` function. NULL is ignored.
 ///
 /// # Safety

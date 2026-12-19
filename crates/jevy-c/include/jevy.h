@@ -52,10 +52,18 @@ char *jevy_eval_start_json(const char *source, const char *input_json, const cha
  * previous result. Returns the next {"session", "step"}. */
 char *jevy_eval_step_json(const char *session_json, const char *response_json);
 
+/* Resumes a suspended flow from a serialized checkpoint and wakeup input. options_json may be NULL.
+ * Returns {"session", "step"}. */
+char *jevy_eval_resume_json(const char *source, const char *checkpoint_json, const char *resume_json, const char *options_json);
+
+/* Checks whether new_source can safely resume checkpoints persisted by old_source.
+ * policy_json may be NULL. Returns {"ok", "reasons"}. */
+char *jevy_is_resume_compatible_json(const char *old_source, const char *new_source, const char *policy_json);
+
 /* Frees a string returned by any jevy_*_json function. NULL is ignored. */
 void jevy_free_string(char *value);
 
-/* Library version, e.g. "0.4.0". Static storage: do not free. */
+/* Library version, e.g. "0.5.0". Static storage: do not free. */
 const char *jevy_version(void);
 
 #ifdef __cplusplus

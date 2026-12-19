@@ -2,7 +2,7 @@
 
 use crate::ast::{Expr, ExprKind, Scalar};
 use crate::diagnostics::Reporter;
-use crate::json::{compare_strings, get, number_to_string, quote, same, utf16_len};
+use crate::json::{compare_strings, get, num, number_to_string, quote, same, utf16_len};
 use crate::types::*;
 use indexmap_lite::IndexMap;
 use serde_json::{Map, Value};
@@ -147,8 +147,10 @@ pub struct QuestionType {
 #[derive(Clone)]
 pub struct Scope<'a> {
     pub bindings: Option<&'a IndexMap<Ty>>,
+    pub locals: Option<&'a IndexMap<Ty>>,
     pub row: Option<(&'a str, Ty)>,
     pub input: Ty,
+    pub store: Option<Ty>,
     pub answer: Option<Ty>,
     pub questions: Option<&'a IndexMap<QuestionType>>,
 }
@@ -293,6 +295,8 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                 scope.answer.clone()
             } else if let Some((_, ty)) = scope.row.as_ref().filter(|(n, _)| *n == name) {
                 Some(ty.clone())
+            } else if let Some(ty) = scope.locals.and_then(|l| l.get(name)) {
+                Some(ty.clone())
             } else if let Some(ty) = scope.bindings.and_then(|b| b.get(name)) {
                 Some(ty.clone())
             } else {
@@ -311,6 +315,9 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
             let base_ty = match question {
                 Some(q) => q.fields.clone(),
                 None if matches!(&base.kind, ExprKind::Name(b) if b == "input") => scope.input.clone(),
+                None if matches!(&base.kind, ExprKind::Name(b) if b == "store") && scope.store.is_some() => {
+                    scope.store.clone().unwrap()
+                }
                 None => infer(base, scope, reporter, known),
             };
             if question.is_some_and(|q| name == "expected" && q.levels.is_none()) {
@@ -359,7 +366,11 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                 return here(reporter, "JY202", "Collection predicates require an array");
             }
             let name = &variable.name;
-            if scope.questions.is_some_and(|q| q.contains_key(name)) || scope.bindings.is_some_and(|b| b.contains_key(name)) {
+            if scope.questions.is_some_and(|q| q.contains_key(name))
+                || scope.bindings.is_some_and(|b| b.contains_key(name))
+                || scope.locals.is_some_and(|l| l.contains_key(name))
+                || (scope.store.is_some() && name == "store")
+            {
                 return here(reporter, "JY201", "Row variable shadows an existing name");
             }
             let item = array_item(&list);
@@ -444,6 +455,11 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
                 }
                 return union(parts);
             }
+            if op == "+" || op == "-" {
+                need(reporter, &a, &number(), left);
+                need(reporter, &b, &number(), right);
+                return number();
+            }
             if op == "and" || op == "or" {
                 need(reporter, &a, &boolean(), left);
                 need(reporter, &b, &boolean(), right);
@@ -526,11 +542,19 @@ pub fn infer(expr: &Expr, scope: &Scope, reporter: &mut Reporter, known: &Known)
 // ---------------------------------------------------------------------------------------------
 // Evaluation
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExprError {
+    Uncertain(String),
+    ArithmeticOverflow,
+}
+
 #[derive(Clone, Copy)]
 pub struct EvalScope<'a> {
     pub bindings: Option<&'a Map<String, Value>>,
+    pub locals: Option<&'a Map<String, Value>>,
     pub row: Option<(&'a str, &'a Value)>,
     pub input: &'a Value,
+    pub store: Option<&'a Value>,
     pub answer: Option<&'a Value>,
     /// Traced answers by question name, as JSON records (`label`, `p`, `confident`, ...).
     pub questions: Option<&'a Map<String, Value>>,
@@ -541,8 +565,14 @@ pub struct EvalScope<'a> {
 fn path_value<'a>(expr: &Expr, scope: &EvalScope<'a>) -> Option<&'a Value> {
     match &expr.kind {
         ExprKind::Name(n) if n == "input" => Some(scope.input),
+        ExprKind::Name(n) if n == "store" => scope.store,
         ExprKind::Name(n) if n == "answer" => scope.answer,
-        ExprKind::Name(n) => scope.row.filter(|(name, _)| *name == n).map(|(_, v)| v).or_else(|| scope.bindings.and_then(|b| b.get(n))),
+        ExprKind::Name(n) => scope
+            .row
+            .filter(|(name, _)| *name == n)
+            .map(|(_, v)| v)
+            .or_else(|| scope.locals.and_then(|l| l.get(n)))
+            .or_else(|| scope.bindings.and_then(|b| b.get(n))),
         ExprKind::Field { base, name } => get(path_value(base, scope)?, name),
         _ => None,
     }
@@ -553,9 +583,8 @@ pub fn evaluate(expr: &Expr, scope: &EvalScope) -> Value {
     evaluate_checked(expr, scope, false).expect("ordinary evaluation has no unresolved reads")
 }
 
-/// In ordered routes, propagate the first unresolved read without converting
-/// it to false or null. The caller dispatches to the uncertainty handler.
-pub fn evaluate_checked(expr: &Expr, scope: &EvalScope, ordered: bool) -> Result<Value, String> {
+/// Evaluates an expression, propagating arithmetic overflow (and unresolved reads in ordered routes).
+pub fn evaluate_checked(expr: &Expr, scope: &EvalScope, ordered: bool) -> Result<Value, ExprError> {
     if let Some(v) = path_value(expr, scope) {
         return Ok(v.clone());
     }
@@ -566,7 +595,7 @@ pub fn evaluate_checked(expr: &Expr, scope: &EvalScope, ordered: bool) -> Result
             && !matches!(field, "confident" | "defaulted")
             && answer.is_some_and(|a| a["confident"] == false && a["defaulted"] == false)
         {
-            return Err(name.to_owned());
+            return Err(ExprError::Uncertain(name.to_owned()));
         }
         Ok(answer.and_then(|a| get(a, field)).cloned().unwrap_or(Value::Null))
     };
@@ -574,6 +603,7 @@ pub fn evaluate_checked(expr: &Expr, scope: &EvalScope, ordered: bool) -> Result
         ExprKind::Literal(v) => v.to_json(),
         ExprKind::Name(name) => match name.as_str() {
             "input" => scope.input.clone(),
+            "store" => scope.store.cloned().unwrap_or(Value::Null),
             "answer" => scope.answer.cloned().unwrap_or(Value::Null),
             _ => question(name, "label")?,
         },
@@ -656,6 +686,15 @@ pub fn evaluate_checked(expr: &Expr, scope: &EvalScope, ordered: bool) -> Result
                 _ => {}
             }
             let b = value(right)?;
+            if op == "+" || op == "-" {
+                let x = a.as_f64().unwrap_or(f64::NAN);
+                let y = b.as_f64().unwrap_or(f64::NAN);
+                let out = if op == "+" { x + y } else { x - y };
+                if !out.is_finite() {
+                    return Err(ExprError::ArithmeticOverflow);
+                }
+                return Ok(num(out));
+            }
             let contains = || b.as_array().is_some_and(|items| items.iter().any(|item| same(&a, item)));
             let order = || match (&a, &b) {
                 (Value::Number(x), Value::Number(y)) => {
@@ -686,7 +725,8 @@ fn precedence(op: &str) -> u8 {
     match op {
         "or" => 1,
         "and" => 2,
-        "??" => 5,
+        "+" | "-" => 5,
+        "??" => 6,
         _ => 4,
     }
 }
@@ -711,7 +751,7 @@ fn describe(expr: &Expr, parent: u8) -> String {
             Scalar::Null => "null".into(),
         },
         ExprKind::Name(name) => name.clone(),
-        ExprKind::Field { base, name } => format!("{}.{name}", describe(base, 6)),
+        ExprKind::Field { base, name } => format!("{}.{name}", describe(base, 7)),
         ExprKind::Array(items) => format!("[{}]", items.iter().map(|i| describe(i, 0)).collect::<Vec<_>>().join(", ")),
         ExprKind::Record(fields) => {
             format!("{{ {} }}", fields.iter().map(|f| format!("{}: {}", f.name, describe(&f.value, 0))).collect::<Vec<_>>().join(", "))

@@ -99,6 +99,16 @@ Four small zero-dependency adapters are included out of the box (`{ apiKey, mode
 
 Flows can declare multimodal inputs (`image`, `audio`, `video`, `pdf`) and project them straight into `state: [...]`. If a flow sends a modality a provider doesn't accept, the adapter fails closed (`unsupported_media`) before making an HTTP request and routes to `on error`.
 
+## Durable watches and probes in 0.5
+
+Open the [Web Watch playground](https://sangbox.com/jevy?example=web-watch) to step through a multi-day condition watch. Trigger a timer poll, push an external event batch, hit the deadline, or cancel while inspecting the live JSON checkpoint.
+
+[`examples/web-watch.jevy`](examples/web-watch.jevy) combines read-only `probe` nodes, a small typed `store` block, and upgrade-safe `wait` suspension:
+
+- **Gatherer → judge separation:** `probe` calls a host-supplied `ProbeAdapter` with an explicit `params:` allowlist and strict schema validation. Quiet polls with zero new items skip the `judge` node completely. Source errors route to `on error` (with optional `as err` carrying `{ code, retryable }`), never masquerading as "no match".
+- **Upgrade-safe durable checkpoints:** `startFlow` / `resumeFlow` (and Rust/Python/WASM/C `resumeSession`) serialize checkpoints as pure ~1 KB JSON (`checkpointVersion: 1`, `currentNode`, `input`, `store`, `resumes`, `usage`, `resumeTrigger`, `waitToken`) with zero VM snapshots or closures. `isResumeCompatible(oldFlow, newFlow)` statically verifies safe in-place upgrades of sleeping flows.
+- **Bounded termination:** Synchronous paths stay strictly acyclic (`JY101`). Cycles are allowed only through `wait` wakeups and require `max_resumes` (`JY407`) plus `on limit` (`JY108`), so worst-case `max_calls`, `max_probes`, `max_resumes`, and `max_cost_usd` remain statically verified.
+
 ## Completion gates in 0.4
 
 Open the [Completion Gate playground](https://sangbox.com/jevy?example=completion). Expand a run, change the reviewed head, or switch off the optional change. The local guards update immediately. Try a confident family conflict with an uncertain report to see the ordered handler in action.
@@ -138,7 +148,7 @@ cargo add jevy-core   # Rust (sans-IO core)
 
 ## Backends
 
-`.jevy` is a language-agnostic format backed by a 283-case JSON conformance suite (`conformance/`):
+`.jevy` is a language-agnostic format backed by a 305-case JSON conformance suite (`conformance/`):
 
 - **TypeScript** (`src/`): zero-dependency runtime for Node, Bun, Deno, Cloudflare Workers, and browsers.
 - **Rust core** (`crates/jevy-core`): sans-IO compiler, normalizer, and stepping evaluator with bindings for **WASM** (`crates/jevy-wasm`), **Python** (`crates/jevy-python`), and **C / Swift / Go** (`crates/jevy-c`, `crates/jevy-c/include/jevy.h`).
@@ -150,4 +160,5 @@ cargo add jevy-core   # Rust (sans-IO core)
 - [`examples/pager-router.jevy`](examples/pager-router.jevy) — on-call routing with local deploy age and tier checks
 - [`examples/pr-review-gate.jevy`](examples/pr-review-gate.jevy) — path/size guard + `choice` test-adequacy check
 - [`examples/completion-gate.jevy`](examples/completion-gate.jevy) — raw run history, optional nested records and a priority failure before `on uncertain`
+- [`examples/web-watch.jevy`](examples/web-watch.jevy) — vendor-neutral `probe`, typed `store`, and upgrade-safe durable `wait` suspension across timer polls and push events
 - [`examples/claim-review.jevy`](examples/claim-review.jevy) — multimodal damage photo (`image?`) + invoice (`pdf?`) with local claim-amount rules

@@ -118,6 +118,7 @@ function replayCase(flow: CompiledFlow, input: unknown, trace: ExecutionTrace | 
       step = iterator.next(skippedResult(call, { nodeHash: "", stateHash: "" }));
       continue;
     }
+    if (call.kind === "probe") return { known: false, escalated };
     escalated ||= call.kind === "escalate";
     const recorded = entries.get(call.node.name);
     if (!recorded?.attempted || recorded.kind !== call.kind) {
@@ -125,6 +126,7 @@ function replayCase(flow: CompiledFlow, input: unknown, trace: ExecutionTrace | 
     }
     step = iterator.next(recordedResult(recorded));
   }
+  if (step.value.status !== "done") return { known: false, escalated };
   return { known: true, escalated, output: step.value.output };
 }
 

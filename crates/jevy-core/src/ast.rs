@@ -111,7 +111,7 @@ pub struct Expr {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum TargetKind {
-    Goto(String),
+    Goto { name: String, updates: Vec<Entry<Expr>> },
     Return(Expr),
 }
 
@@ -124,8 +124,15 @@ pub struct Target {
 impl Target {
     pub fn goto_name(&self) -> Option<&str> {
         match &self.kind {
-            TargetKind::Goto(name) => Some(name),
+            TargetKind::Goto { name, .. } => Some(name),
             TargetKind::Return(_) => None,
+        }
+    }
+
+    pub fn goto_updates(&self) -> &[Entry<Expr>] {
+        match &self.kind {
+            TargetKind::Goto { updates, .. } => updates,
+            TargetKind::Return(_) => &[],
         }
     }
 }
@@ -171,6 +178,21 @@ pub enum Routing {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct WaitEvent {
+    pub span: Span,
+    pub name: String,
+    pub bind: Option<Named>,
+    pub ty: Option<TypeExpr>,
+    pub target: Target,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaitArm {
+    pub span: Span,
+    pub target: Target,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum NodeKind {
     Guard {
         arms: Vec<Arm>,
@@ -196,6 +218,24 @@ pub enum NodeKind {
         then: Option<Target>,
         error: Target,
     },
+    Probe {
+        source: Entry<String>,
+        params: Vec<Entry<Expr>>,
+        returns: TypeExpr,
+        bind: Option<Named>,
+        error_bind: Option<Named>,
+        error: Target,
+        then: Target,
+    },
+    Wait {
+        after_seconds: Option<Entry<Expr>>,
+        deadline: Option<Entry<Expr>>,
+        timer: Option<WaitArm>,
+        events: Vec<WaitEvent>,
+        on_deadline: Option<WaitArm>,
+        limit: Option<WaitArm>,
+        cancel: WaitArm,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,6 +259,7 @@ pub struct Program {
     pub header: Vec<Entry<HeaderValue>>,
     pub types: Vec<Entry<TypeExpr>>,
     pub input: Vec<Field>,
+    pub store: Option<Vec<Field>>,
     /// A record block (`output { ... }`) parses as a record type expression.
     pub output: TypeExpr,
     pub bindings: Vec<Entry<Expr>>,
@@ -329,8 +370,13 @@ impl Expr {
 impl Target {
     pub fn to_json(&self) -> Value {
         match &self.kind {
-            TargetKind::Goto(name) => {
-                object([("kind", "goto".into()), ("name", name.clone().into()), ("span", self.span.to_json())])
+            TargetKind::Goto { name, updates } => {
+                let mut fields = vec![("kind", "goto".into()), ("name", name.clone().into())];
+                if !updates.is_empty() {
+                    fields.push(("updates", state_json(updates)));
+                }
+                fields.push(("span", self.span.to_json()));
+                object(fields)
             }
             TargetKind::Return(expr) => {
                 object([("kind", "return".into()), ("expr", expr.to_json()), ("span", self.span.to_json())])
@@ -402,6 +448,8 @@ impl Node {
             NodeKind::Leaf { .. } => "leaf",
             NodeKind::Judge { .. } => "judge",
             NodeKind::Escalate { .. } => "escalate",
+            NodeKind::Probe { .. } => "probe",
+            NodeKind::Wait { .. } => "wait",
         }
     }
 
@@ -443,6 +491,55 @@ impl Node {
                 }
                 fields.push(("error", error.to_json()));
             }
+            NodeKind::Probe { source, params, returns, bind, error_bind, error, then } => {
+                fields.push(("source", string_entry(source)));
+                fields.push(("params", state_json(params)));
+                fields.push(("returns", returns.to_json()));
+                if let Some(b) = bind {
+                    fields.push(("bind", object(named(&b.name, b.span))));
+                }
+                if let Some(eb) = error_bind {
+                    fields.push(("errorBind", object(named(&eb.name, eb.span))));
+                }
+                fields.push(("error", error.to_json()));
+                fields.push(("then", then.to_json()));
+            }
+            NodeKind::Wait { after_seconds, deadline, timer, events, on_deadline, limit, cancel } => {
+                if let Some(a) = after_seconds {
+                    fields.push(("afterSeconds", entry(a, Expr::to_json)));
+                }
+                if let Some(d) = deadline {
+                    fields.push(("deadline", entry(d, Expr::to_json)));
+                }
+                let arm_json = |arm: &WaitArm| object([("span", arm.span.to_json()), ("target", arm.target.to_json())]);
+                if let Some(t) = timer {
+                    fields.push(("timer", arm_json(t)));
+                }
+                fields.push((
+                    "events",
+                    events
+                        .iter()
+                        .map(|ev| {
+                            let mut ef = vec![("span", ev.span.to_json()), ("name", ev.name.clone().into())];
+                            if let Some(b) = &ev.bind {
+                                ef.push(("bind", object(named(&b.name, b.span))));
+                            }
+                            if let Some(t) = &ev.ty {
+                                ef.push(("type", t.to_json()));
+                            }
+                            ef.push(("target", ev.target.to_json()));
+                            object(ef)
+                        })
+                        .collect(),
+                ));
+                if let Some(d) = on_deadline {
+                    fields.push(("onDeadline", arm_json(d)));
+                }
+                if let Some(l) = limit {
+                    fields.push(("limit", arm_json(l)));
+                }
+                fields.push(("cancel", arm_json(cancel)));
+            }
         }
         object(fields)
     }
@@ -466,6 +563,9 @@ impl Program {
         ));
         fields.push(("types", self.types.iter().map(|e| entry(e, TypeExpr::to_json)).collect()));
         fields.push(("input", self.input.iter().map(Field::to_json).collect()));
+        if let Some(store) = &self.store {
+            fields.push(("store", store.iter().map(Field::to_json).collect()));
+        }
         fields.push(("output", self.output.to_json()));
         if !self.bindings.is_empty() {
             fields.push(("bindings", state_json(&self.bindings)));

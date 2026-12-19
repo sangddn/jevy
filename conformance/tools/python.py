@@ -19,19 +19,40 @@ def equal(a, b):
 
 def evaluate(source, options, case):
     media = {}
+    counts = {}
+
+    def next_reply(node):
+        entry = case["responses"][node]
+        if isinstance(entry, list):
+            idx = counts.get(node, 0)
+            counts[node] = idx + 1
+            return entry[min(idx, len(entry) - 1)]
+        return entry
 
     class Adapter:
         def judge(self, request):
             node = request["nodeId"]
             if "media" in request:
                 media[node] = request["media"]
-            return case["responses"][node]
+            return next_reply(node)
 
         escalate = judge
 
+        def probe(self, request):
+            return next_reply(request["nodeId"])
+
     try:
-        output, trace = jevy.run(source, case["input"], Adapter(), **options)
-        result = {"output": output, "trace": trace}
+        resumes = list(case.get("resumes", []))
+        step = jevy.start(source, case["input"], Adapter(), **options)
+        while step["status"] == "suspended" and resumes:
+            wakeup = resumes.pop(0)
+            step = jevy.resume(source, step["checkpoint"], wakeup, Adapter(), **options)
+        if step["status"] == "suspended":
+            cp = dict(step["checkpoint"])
+            cp.pop("flowHash", None)
+            result = {"status": "suspended", "checkpoint": cp, "trace": step["trace"]}
+        else:
+            result = {"output": step["output"], "trace": step["trace"]}
     except jevy.FlowError as error:
         result = {"error": error.error}
     if media:

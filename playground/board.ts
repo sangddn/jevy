@@ -1,18 +1,21 @@
 // The interactive diagram: live, direct-manipulation cards synchronized with the code pane.
 // Every value is a control; hovering or clicking any rule, question, or input highlights its lines in code.
-import type { MockAnswer } from "../src/adapters/mock.js";
+import type { MockAnswer, MockProbeEntry } from "../src/adapters/mock.js";
+import type { ProbeErrorCode } from "../src/adapters/types.js";
 import type { Expr, Target } from "../src/ast.js";
 import type { CompiledFlow, CompiledNode, CompiledQuestion } from "../src/check.js";
 import { isRecord } from "../src/data.js";
 import type { Span } from "../src/diagnostics.js";
 import { inputReads, visitExpr } from "../src/expr.js";
 import { normalize, passesThresholds } from "../src/normalize.js";
-import type { ExecutionTrace, TraceStep } from "../src/runtime.js";
+import type { Checkpoint, ExecutionTrace, ResumeInput, TraceStep } from "../src/runtime.js";
 import { describeExpr } from "../src/trace.js";
 import { containsMedia, isMediaKind, members, parseDataUrl, validateMedia, type MediaKind, type MediaValue, type ResolvedField, type Type } from "../src/types.js";
 
-type Decision = Extract<CompiledNode, { kind: "guard" | "judge" | "escalate" }>;
-type Step = Extract<TraceStep, { kind: "guard" | "judge" | "escalate" }>;
+type Decision = Extract<CompiledNode, { kind: "guard" | "judge" | "escalate" | "probe" | "wait" }>;
+type ProbeNode = Extract<CompiledNode, { kind: "probe" }>;
+type WaitNode = Extract<CompiledNode, { kind: "wait" }>;
+type Step = Extract<TraceStep, { kind: "guard" | "judge" | "escalate" | "probe" | "wait" }>;
 type Probs = Record<string, number>;
 
 interface Dest { label: string; exit: boolean }
@@ -23,9 +26,16 @@ export interface Host {
   readonly flow: CompiledFlow;
   readonly input: Record<string, unknown>;
   readonly trace?: ExecutionTrace;
+  readonly checkpoint?: Checkpoint;
+  readonly resumed?: boolean;
   answer(node: string, q: CompiledQuestion): MockAnswer;
+  probeEntry(node: ProbeNode): MockProbeEntry;
   setInput(name: string, value: unknown): void;
   setAnswer(node: string, question: string, answer: MockAnswer): void;
+  setProbe(node: string, entry: MockProbeEntry): void;
+  resume(input: ResumeInput): void;
+  restart(): void;
+  eventPreset(eventName: string, payloadType?: Type): unknown;
   dice(): void;
   highlightLines(span?: { line: number; endLine?: number }): void;
   jumpToLine(line: number, col?: number): void;
@@ -77,8 +87,14 @@ function tipContent(title: string, body: string, meta?: string): HTMLElement {
 function exitLabel(expr: Expr): string {
   if (expr.kind === "literal" && typeof expr.value === "string")
     return expr.value.trim() ? expr.value : JSON.stringify(expr.value);
-  if (expr.kind === "record" && expr.fields.length && expr.fields.every(f => f.value.kind === "literal"))
-    return expr.fields.map(f => String((f.value as Extract<Expr, { kind: "literal" }>).value)).join(" · ");
+  if (expr.kind === "record" && expr.fields.length) {
+    if (expr.fields.every(f => f.value.kind === "literal"))
+      return expr.fields.map(f => String((f.value as Extract<Expr, { kind: "literal" }>).value)).join(" · ");
+    const tags = expr.fields.flatMap(f =>
+      f.value.kind === "literal" && typeof f.value.value === "string" && f.value.value.trim() !== ""
+        ? [f.value.value] : []);
+    if (tags.length) return tags.join(" · ");
+  }
   return describeExpr(expr);
 }
 
@@ -119,7 +135,29 @@ function shape(flow: CompiledFlow) {
     if (node.kind === "leaf") { if (node.target.kind === "goto") queue.push(node.target.name); return; }
     let rows: Branch[] = [], specials: Branch[] = [];
     if (node.kind === "guard") rows = arms(node.arms);
-    else if (node.kind === "escalate") {
+    else if (node.kind === "probe") {
+      rows = [{
+        edge: "then", kind: "then",
+        exprCode: node.bind !== node.name ? `${node.source} as ${node.bind}` : node.source,
+        dest: resolve(node.then), span: node.then.span, refs: new Set(),
+      }];
+      specials = [{
+        edge: "on error", kind: "special",
+        exprCode: node.errorBind ? `on error as ${node.errorBind}` : "on error",
+        dest: resolve(node.error), span: node.error.span, refs: new Set(),
+      }];
+    } else if (node.kind === "wait") {
+      rows = [
+        ...(node.timer ? [{ edge: "on timer", kind: "special" as const, exprCode: "timer", dest: resolve(node.timer.target), span: node.timer.span, refs: new Set<string>() }] : []),
+        ...node.events.map(ev => ({
+          edge: `on event ${JSON.stringify(ev.name)}`, kind: "special" as const,
+          exprCode: `event ${JSON.stringify(ev.name)}`, dest: resolve(ev.target), span: ev.span, refs: new Set<string>(),
+        })),
+        ...(node.onDeadline ? [{ edge: "on deadline", kind: "special" as const, exprCode: "deadline", dest: resolve(node.onDeadline.target), span: node.onDeadline.span, refs: new Set<string>() }] : []),
+        ...(node.limit ? [{ edge: "on limit", kind: "special" as const, exprCode: "limit", dest: resolve(node.limit.target), span: node.limit.span, refs: new Set<string>() }] : []),
+        { edge: "on cancel", kind: "special" as const, exprCode: "cancel", dest: resolve(node.cancel.target), span: node.cancel.span, refs: new Set<string>() },
+      ];
+    } else if (node.kind === "escalate") {
       rows = [{ edge: "then", kind: "then", exprCode: "", dest: resolve(node.then), span: node.then.span, refs: new Set() }];
       specials = [{ edge: "on error", kind: "special", exprCode: "on error", dest: resolve(node.error), span: node.error.span, refs: new Set() }];
     } else {
@@ -144,16 +182,24 @@ function shape(flow: CompiledFlow) {
   const fields: ResolvedField[] = flow.input.kind === "record" ? flow.input.fields : [];
   const top = (path: string) => path.split(".")[1] ?? "";
   const sent = new Set<string>();
-  for (const g of groups) if (g.node.kind !== "guard")
+  for (const g of groups) if (g.node.kind === "judge" || g.node.kind === "escalate")
     for (const { value } of g.node.state) inputReads(value, path => { sent.add(top(path)); });
   const order: string[] = [];
   const readsLocal = new Set<Group>();
-  for (const g of groups) for (const r of g.rows) if (r.test) inputReads(r.test, path => {
+  const addLocal = (path: string, g?: Group) => {
     const name = top(path);
     if (!name || sent.has(name)) return;
-    if (g.node.kind !== "guard") readsLocal.add(g);
+    if (g && (g.node.kind === "judge" || g.node.kind === "escalate")) readsLocal.add(g);
     if (!order.includes(name)) order.push(name);
-  });
+  };
+  for (const g of groups) {
+    for (const r of g.rows) if (r.test) inputReads(r.test, path => addLocal(path, g));
+    if (g.node.kind === "probe") for (const p of g.node.params) inputReads(p.value, path => addLocal(path));
+    if (g.node.kind === "wait") {
+      if (g.node.afterSeconds) inputReads(g.node.afterSeconds.value, path => addLocal(path));
+      if (g.node.deadline) inputReads(g.node.deadline.value, path => addLocal(path));
+    }
+  }
   const byName = new Map(fields.map(f => [f.name, f]));
   const facts = [...order, ...fields.map(f => f.name).filter(n => !order.includes(n))]
     .filter(n => !sent.has(n) && byName.has(n)).map(n => byName.get(n)!);
@@ -164,7 +210,10 @@ function shape(flow: CompiledFlow) {
 // ── Rule code ───────────────────────────────────────────────────────────────
 
 const TOKEN = /"(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*|<=|>=|==|!=|\?\?|\s+|\S/g;
-const KEYWORDS = new Set(["let", "first", "any", "when", "and", "or", "not", "else", "in", "then", "on", "uncertain", "error"]);
+const KEYWORDS = new Set([
+  "let", "first", "any", "when", "and", "or", "not", "else", "in", "then",
+  "on", "uncertain", "error", "timer", "event", "deadline", "limit", "cancel", "as", "with", "store",
+]);
 
 function ruleHtml(code: string): string {
   type Tok = { t: string; kind: string };
@@ -418,15 +467,16 @@ function mediaControl(name: string, kind: MediaKind, nullable: boolean, many: bo
 
 // Structural edits create fresh records. Field edits keep controls mounted so
 // the selection, open disclosures, and keyboard focus survive each simulation.
-function initial(type: Type): unknown {
+export function initialValue(type: Type): unknown {
   if (members(type).some(m => m.kind === "null")) return null;
-  if (type.kind === "union") return initial(type.members[0]);
+  if (type.kind === "union") return initialValue(type.members[0]);
   if (type.kind === "record") return Object.fromEntries(type.fields.map(f => [f.name,
-    f.default === undefined ? initial(f.type) : f.default]));
+    f.default === undefined ? initialValue(f.type) : f.default]));
   if (type.kind === "array") return [];
   if (type.kind === "literal") return type.value;
   return type.kind === "number" ? 0 : type.kind === "boolean" ? false : type.kind === "string" ? "" : null;
 }
+const initial = initialValue;
 
 function action(label: string, text: string, run: () => void) {
   const button = el("button", "tree-action", text);
@@ -693,6 +743,10 @@ function firedOf(g: Group, step: Step | undefined): { row: number; special: numb
   const none = { row: -1, special: -1 };
   if (!step) return none;
   if (step.kind === "guard") return { row: step.matchedArm === "else" ? g.rows.findIndex(r => !r.test) : step.matchedArm, special: -1 };
+  if (step.kind === "wait") {
+    if (step.suspended || !step.matchedBranch) return none;
+    return { row: g.rows.findIndex(r => r.edge === step.matchedBranch), special: -1 };
+  }
   const branch = step.matchedBranch;
   const special = g.specials.findIndex(s => s.edge === branch);
   if (special >= 0) return { row: -1, special };
@@ -876,8 +930,8 @@ export function createBoard(root: HTMLElement) {
       const step = c.steps.get(node.name);
       const err = step?.kind === "judge" ? step.failure?.code : undefined;
       const text = err ? `error · ${err}` : !c.traced ? ""
-        : !step || (step.kind !== "guard" && !step.attempted) ? "skipped"
-          : step.kind !== "guard" && step.replayed ? "replayed" : "";
+        : !step || (step.kind === "judge" && !step.attempted) ? "skipped"
+          : step.kind === "judge" && step.replayed ? "replayed" : "";
       meta.textContent = text;
       meta.hidden = !text;
       meta.classList.toggle("err", Boolean(err));
@@ -1072,14 +1126,213 @@ export function createBoard(root: HTMLElement) {
     return card;
   }
 
+  const PROBE_MODES: { value: string; label: string; errorCode?: ProbeErrorCode; retryable?: boolean }[] = [
+    { value: "ok", label: "Result (ok)" },
+    { value: "timeout", label: "Error: timeout (retryable)", errorCode: "timeout", retryable: true },
+    { value: "rate_limited", label: "Error: rate_limited (retryable)", errorCode: "rate_limited", retryable: true },
+    { value: "source_error", label: "Error: source_error (retryable)", errorCode: "source_error", retryable: true },
+    { value: "unsupported", label: "Error: unsupported (fatal)", errorCode: "unsupported", retryable: false },
+    { value: "schema_violation", label: "Error: schema_violation (fatal)", errorCode: "schema_violation", retryable: false },
+  ];
+
+  function probeCard(g: Group): HTMLElement {
+    const node = g.node as ProbeNode;
+    const card = el("article", "card rules probe-card");
+    const meta = el("span", "meta");
+    const select = el("select", "lsel");
+    select.setAttribute("aria-label", `${node.name} mock response`);
+    for (const m of PROBE_MODES) select.add(new Option(m.label, m.value));
+    let savedValue: unknown = initial(node.returns);
+    const valueCtrl = control(node.name, node.returns, v => {
+      savedValue = v;
+      const cur = host.probeEntry(node);
+      const usage = "usage" in cur ? cur.usage : undefined;
+      host.setProbe(node.name, { value: v, ...(usage ? { usage } : {}) });
+    });
+    const details = el("details", "probe-details",
+      el("summary", "probe-summary", "Response data"),
+      el("div", "probe-editor", valueCtrl.el));
+    details.addEventListener("toggle", () => relink());
+    select.addEventListener("change", () => {
+      const mode = PROBE_MODES.find(m => m.value === select.value);
+      if (!mode || mode.value === "ok") {
+        host.setProbe(node.name, { value: savedValue, usage: { cost: 0.002 } });
+      } else {
+        host.setProbe(node.name, { status: "error", code: mode.errorCode!, retryable: Boolean(mode.retryable) });
+      }
+    });
+    const selWrap = el("span", "lsel-wrap", select,
+      icon(`<path d="M5 6.5 8 9.5 11 6.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`, 12));
+    const simBar = el("div", "probe-sim",
+      el("div", "probe-sim-row", el("span", "probe-lbl", "Mock"), selWrap),
+      details);
+
+    const list = el("ol", "rows");
+    const rows = g.rows.map((r, i) => {
+      const badge = el("span", "r-kw then", "THEN");
+      const expr = el("code", "r-expr");
+      expr.innerHTML = ruleHtml(r.exprCode);
+      const stateIcon = el("span", "r-state", icon(CHECK_SVG, 12, "r-chk"));
+      const to = el("span", "to", el("span", "arr", "→"), el("span", "dest", r.dest.label));
+      const li = el("li", "row linkable", badge, el("div", "r-body", el("span", "r-end", to, stateIcon), expr));
+      li.dataset.idx = String(i + 1);
+      wireCodeLink(li, r.span, r.refs);
+      list.append(li);
+      return li;
+    });
+    const specials = g.specials.map(s => {
+      const sp = el("li", "sp linkable", el("span", "sk", s.exprCode),
+        el("span", "to", el("span", "arr", "→"), el("span", "dest", s.dest.label)),
+        el("span", "r-state", icon(CHECK_SVG, 12, "r-chk")));
+      wireCodeLink(sp, s.span);
+      return sp;
+    });
+    card.append(header(`probe ${node.name}`, meta), simBar, list, ...(specials.length ? [el("ol", "foot specials", ...specials)] : []));
+    refs.rows.set(node, rows);
+    refs.specials.set(node, specials);
+    ups.push(c => {
+      const entry = host.probeEntry(node);
+      const errCode = typeof entry === "function" ? undefined : "code" in entry ? entry.code : "error" in entry ? entry.error : undefined;
+      select.value = errCode ?? "ok";
+      details.hidden = errCode !== undefined || typeof entry === "function";
+      if (typeof entry !== "function" && "value" in entry) { savedValue = entry.value; valueCtrl.update(entry.value); }
+      const step = c.steps.get(node.name);
+      const f = c.fired.get(g) ?? { row: -1, special: -1 };
+      const final = c.last === node.name;
+      const err = step?.kind === "probe" ? step.errorCode : undefined;
+      meta.textContent = err ? `error · ${err}` : !c.traced ? node.source : !step ? "skipped" : node.source;
+      meta.classList.toggle("err", Boolean(err));
+      card.classList.toggle("dim", c.traced && !step);
+      rows.forEach((li, i) => {
+        const hot = i === f.row;
+        li.classList.toggle("hot", hot);
+        const to = li.querySelector<HTMLElement>(".to")!;
+        to.classList.toggle("pill", hot);
+        to.classList.toggle("final", hot && final && g.rows[i].dest.exit);
+      });
+      specials.forEach((sp, i) => {
+        const hot = i === f.special;
+        sp.classList.toggle("hot", hot);
+        const to = sp.querySelector<HTMLElement>(".to")!;
+        to.classList.toggle("pill", hot);
+        to.classList.toggle("final", hot && final && g.specials[i].dest.exit);
+      });
+    });
+    return card;
+  }
+
+  function waitCard(g: Group): HTMLElement {
+    const node = g.node as WaitNode;
+    const card = el("article", "card rules wait-card");
+    const meta = el("span", "meta");
+    const storeStrip = el("div", "wait-store");
+    const actions = el("div", "wait-actions");
+    const ckptPre = el("pre", "ckpt-json");
+    const ckptDetails = el("details", "ckpt-details",
+      el("summary", "probe-summary", "Checkpoint JSON"),
+      ckptPre);
+    ckptDetails.addEventListener("toggle", () => relink());
+
+    const list = el("ol", "rows");
+    const rows = g.rows.map((r, i) => {
+      const badge = el("span", "r-kw special", "ON");
+      const expr = el("code", "r-expr");
+      expr.innerHTML = ruleHtml(r.exprCode);
+      const stateIcon = el("span", "r-state", icon(CHECK_SVG, 12, "r-chk"));
+      const to = el("span", "to", el("span", "arr", "→"), el("span", "dest", r.dest.label));
+      const li = el("li", "row linkable", badge, el("div", "r-body", el("span", "r-end", to, stateIcon), expr));
+      li.dataset.idx = String(i + 1);
+      wireCodeLink(li, r.span, r.refs);
+      list.append(li);
+      return li;
+    });
+    card.append(header(`wait ${node.name}`, meta), storeStrip, actions, list, ckptDetails);
+    refs.rows.set(node, rows);
+    refs.specials.set(node, []);
+
+    const makeBtn = (label: string, kind: "primary" | "ghost", onClick: () => void) => {
+      const b = el("button", `wait-btn ${kind}`, label);
+      b.type = "button";
+      b.addEventListener("click", onClick);
+      return b;
+    };
+
+    ups.push(c => {
+      const step = c.steps.get(node.name);
+      const ckpt = host.checkpoint?.currentNode === node.name ? host.checkpoint : undefined;
+      const f = c.fired.get(g) ?? { row: -1, special: -1 };
+      const final = c.last === node.name && !ckpt;
+      const suspended = Boolean(ckpt);
+      card.classList.toggle("suspended", suspended);
+      card.classList.toggle("dim", c.traced && !step && !suspended);
+      meta.textContent = suspended
+        ? `suspended · ${ckpt!.resumes}${host.flow.maxResumes !== undefined ? `/${host.flow.maxResumes}` : ""} resumes`
+        : !c.traced ? "durable pause"
+        : !step ? "skipped"
+        : step.kind === "wait" && step.matchedBranch ? `resumed · ${step.matchedBranch.replace(/^on /, "")}` : "durable pause";
+      meta.classList.toggle("live", suspended);
+
+      // Show durable store values when suspended or flow declares store.
+      const storeObj = ckpt?.store ?? (host.flow.store?.kind === "record"
+        ? Object.fromEntries(host.flow.store.fields.map(fld => [fld.name, fld.default ?? null])) : undefined);
+      if (storeObj && Object.keys(storeObj).length) {
+        storeStrip.hidden = false;
+        storeStrip.replaceChildren(
+          el("span", "wait-store-lbl", "store"),
+          ...Object.entries(storeObj).map(([k, v]) =>
+            el("span", "store-pill", el("span", "sk", `${k}: `), el("span", "sv", JSON.stringify(v)))),
+        );
+      } else {
+        storeStrip.hidden = true;
+      }
+
+      if (suspended) {
+        actions.hidden = false;
+        const btns: HTMLElement[] = [];
+        if (node.timer) btns.push(makeBtn("Timer", "primary", () => host.resume({ kind: "timer" })));
+        for (const ev of node.events) {
+          btns.push(makeBtn(`Event "${ev.name}"`, "primary", () => host.resume({
+            kind: "event",
+            name: ev.name,
+            ...(ev.payloadType ? { payload: host.eventPreset(ev.name, ev.payloadType) } : {}),
+          })));
+        }
+        if (node.onDeadline) btns.push(makeBtn("Deadline", "ghost", () => host.resume({ kind: "deadline" })));
+        btns.push(makeBtn("Cancel", "ghost", () => host.resume({ kind: "cancel" })));
+        if (ckpt!.resumes > 0) btns.push(makeBtn("Reset", "ghost", () => host.restart()));
+        actions.replaceChildren(...btns);
+        ckptDetails.hidden = false;
+        ckptPre.textContent = JSON.stringify(ckpt, null, 2);
+      } else if (host.resumed) {
+        actions.hidden = false;
+        actions.replaceChildren(makeBtn("Restart from start", "ghost", () => host.restart()));
+        ckptDetails.hidden = true;
+      } else {
+        actions.hidden = true;
+        ckptDetails.hidden = true;
+      }
+
+      rows.forEach((li, i) => {
+        const hot = i === f.row;
+        li.classList.toggle("hot", hot);
+        li.classList.toggle("skipped", false);
+        const to = li.querySelector<HTMLElement>(".to")!;
+        to.classList.toggle("pill", hot);
+        to.classList.toggle("final", hot && final && g.rows[i].dest.exit);
+      });
+    });
+    return card;
+  }
+
   function build(next: Host) {
     host = next;
     ups = [];
     const flow = host.flow;
     const { groups, facts, prose, readsLocal } = shape(flow);
     refs = { cards: new Map(), rules: new Map(), rows: new Map(), specials: new Map(), qEls: new Map(), ruleRefs: [], groups, readsLocal };
-    const guards = groups.filter(g => g.node.kind === "guard");
-    const calls = groups.filter(g => g.node.kind !== "guard");
+    const pre = groups.filter(g => g.node.kind === "probe" || g.node.kind === "guard");
+    const calls = groups.filter(g => g.node.kind === "judge" || g.node.kind === "escalate");
+    const waits = groups.filter(g => g.node.kind === "wait");
     const stages: Stage[] = [];
     const inputCards: HTMLElement[] = [];
     if (prose.length || !facts.length) { refs.prose = proseCard(prose); inputCards.push(refs.prose); }
@@ -1093,19 +1346,46 @@ export function createBoard(root: HTMLElement) {
       inputCards.push(card);
     }
     stages.push({ key: "input", label: "INPUT", cards: inputCards, groups: [] });
-    const single = calls.length + guards.length <= 1 || (calls.length === 1 && !guards.length);
-    if (guards.length && calls.length) {
-      stages.push({ key: "guard", label: "GUARD", groups: guards, cards: guards.map(g => {
-        const c = rulesCard(g, single); refs.cards.set(g.node, c); refs.rules.set(g.node, c); return c;
-      }) });
+    const single = calls.length + pre.length <= 1 || (calls.length === 1 && !pre.length);
+    const makePreCard = (g: Group, isSingle: boolean) => {
+      const c = g.node.kind === "probe" ? probeCard(g) : rulesCard(g, isSingle);
+      refs.cards.set(g.node, c);
+      refs.rules.set(g.node, c);
+      return c;
+    };
+    const makeWaitCard = (g: Group) => {
+      const c = waitCard(g);
+      refs.cards.set(g.node, c);
+      refs.rules.set(g.node, c);
+      return c;
+    };
+    if (pre.length && calls.length) {
+      const label = pre.some(g => g.node.kind === "probe") ? "PROBE & GUARD" : "GUARD";
+      stages.push({ key: "guard", label, groups: pre, cards: pre.map(g => makePreCard(g, single)) });
     }
     if (calls.length) {
       stages.push({ key: "model", label: "MODEL", groups: calls, cards: calls.map(g => { const c = modelCard(g); refs.cards.set(g.node, c); return c; }) });
-      stages.push({ key: "rules", label: "RULES", groups: calls, cards: calls.map(g => { const c = rulesCard(g, calls.length === 1); refs.rules.set(g.node, c); return c; }) });
+      const ruleGroups = [...calls, ...waits];
+      stages.push({
+        key: "rules",
+        label: waits.length ? "RULES & WAIT" : "RULES",
+        groups: ruleGroups,
+        cards: [
+          ...calls.map(g => { const c = rulesCard(g, calls.length === 1 && !waits.length); refs.rules.set(g.node, c); return c; }),
+          ...waits.map(g => makeWaitCard(g)),
+        ],
+      });
     } else {
-      stages.push({ key: "rules", label: "RULES", groups: guards, cards: guards.map(g => {
-        const c = rulesCard(g, guards.length === 1); refs.cards.set(g.node, c); refs.rules.set(g.node, c); return c;
-      }) });
+      const all = [...pre, ...waits];
+      stages.push({
+        key: "rules",
+        label: waits.length ? "RULES & WAIT" : "RULES",
+        groups: all,
+        cards: [
+          ...pre.map(g => makePreCard(g, pre.length === 1 && !waits.length)),
+          ...waits.map(g => makeWaitCard(g)),
+        ],
+      });
     }
     stageCount = stages.length;
     // Long rule expressions need a wider rules card than a three-column row can give them.
@@ -1253,7 +1533,13 @@ export function createBoard(root: HTMLElement) {
   }
   function drawLinks() {
     const moved = root.classList.contains("has-moved");
-    if (layout === "tall" && !moved) { links.innerHTML = ""; markArrivals(new Map(), 0); return; }
+    if (layout === "tall" && !moved) {
+      links.innerHTML = "";
+      links.removeAttribute("width");
+      links.removeAttribute("height");
+      markArrivals(new Map(), 0);
+      return;
+    }
     const base = root.getBoundingClientRect();
     links.setAttribute("width", String(root.scrollWidth));
     links.setAttribute("height", String(root.scrollHeight));
@@ -1332,22 +1618,26 @@ export function createBoard(root: HTMLElement) {
     }
     for (const g of groups) {
       const f = ctx.fired.get(g);
-      if (g.node.kind === "guard") {
+      if (g.node.kind === "guard" || g.node.kind === "probe") {
         const rows = refs.rows.get(g.node) ?? [];
+        const specials = refs.specials.get(g.node) ?? [];
         const from = refs.cards.get(g.node);
-        g.rows.forEach((r, i) => {
-          if (r.dest.exit) return;
+        const linkBranch = (r: Branch, rowEl: HTMLElement | undefined, active: boolean) => {
+          if (r.dest.exit || !rowEl) return;
           const target = groups.find(x => x.node.name === r.dest.label);
           const card = target && refs.cards.get(target.node);
           if (!card || !from || card === from) return;
           const s = box(from), t = box(card);
-          const y = mid(rows[i]);
+          const y = mid(rowEl);
           const before = seg;
-          connect(s, t, traced && f?.row === i, y, within(y, t));
+          connect(s, t, active, y, within(y, t));
           reached(card, before);
-        });
+        };
+        g.rows.forEach((r, i) => linkBranch(r, rows[i], traced && f?.row === i));
+        g.specials.forEach((r, i) => linkBranch(r, specials[i], traced && f?.special === i));
         continue;
       }
+      if (g.node.kind === "wait") continue;
       const card = refs.cards.get(g.node), rules = refs.rules.get(g.node);
       if (!card || !rules || card === rules) continue;
       const s = box(card), t = box(rules);
@@ -1355,7 +1645,7 @@ export function createBoard(root: HTMLElement) {
       const hot = f && f.row >= 0 ? rows[f.row] : f && f.special >= 0 ? specials[f.special] : undefined;
       const y = hot ? mid(hot) : within(s.t + 46 + (s.h - 46) / 2, t);
       const step = ctx.steps.get(g.node.name);
-      const called = traced && step !== undefined && step.kind !== "guard" && step.attempted;
+      const called = traced && step !== undefined && (step.kind === "judge" || step.kind === "escalate") && step.attempted;
       const before = seg;
       connect(s, t, called, within(y, s), y);
       reached(rules, before);

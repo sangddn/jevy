@@ -29,7 +29,7 @@
 //!         Step::NeedJudgment(_request) => session.supply_judgment(JudgmentResponse::from_json(
 //!             &json!({ "answers": { "urgent": { "type": "bool", "p": 0.97 } } }),
 //!         )),
-//!         Step::NeedEscalation(_) => unreachable!("no escalate nodes"),
+//!         Step::NeedEscalation(_) | Step::NeedProbe(_) | Step::Suspended { .. } => unreachable!(),
 //!         Step::Done { output, .. } => break output,
 //!         Step::Failed(error) => panic!("{error}"),
 //!     };
@@ -38,16 +38,18 @@
 //! ```
 
 use crate::ast::{Arm, Entry, Expr, Scalar, Target, TargetKind};
-use crate::check::{CompiledFlow, CompiledNode, CompiledQuestion};
+use crate::check::{CompiledFlow, CompiledNode, CompiledQuestion, PROBE_ERROR_CODES};
 use crate::diagnostics::Diagnostic;
-use crate::expr::{describe_expr, evaluate, evaluate_checked, EvalScope};
-use crate::json::{get, num, object, opt_string, stringify};
+use crate::expr::{describe_expr, evaluate_checked, EvalScope, ExprError};
+use crate::json::{get, is_valid_iso_timestamp, num, object, opt_string, sha256_canonical, stringify};
 use crate::media::{find_media, resolve_state, state_tokens, summarize_media, MediaRef, PathKey};
 use crate::normalize::{normalize, passes_thresholds, QuestionObservation, QuestionSpec};
 use crate::types::{decode_escalation, validate, Issue, Mode};
 use serde_json::{Map, Value};
 use std::fmt;
 use std::sync::Arc;
+
+pub const DEFAULT_MAX_CHECKPOINT_BYTES: usize = 65536;
 
 /// Host-side bindings that the flow source leaves open.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -60,13 +62,21 @@ pub struct SessionOptions {
     pub provider: Option<String>,
     /// Name of the escalation provider (defaults to `provider`).
     pub escalation_provider: Option<String>,
+    /// Name of the probe provider, recorded in the trace.
+    pub probe_provider: Option<String>,
     pub session_id: Option<String>,
+    /// Optional host-supplied run identifier included in waitToken and probe idempotencyKey.
+    pub run_id: Option<String>,
+    /// Optional ISO-8601 timestamp for deterministic checkpoint `suspendedAt`.
+    pub now: Option<String>,
+    /// Maximum serialized checkpoint size in UTF-8 bytes (default 65536).
+    pub max_checkpoint_bytes: Option<usize>,
     /// Record projected state values in the trace.
     pub include_state: bool,
 }
 
 impl SessionOptions {
-    /// Reads `{ model?, escalationModel?, provider?, escalationProvider?, sessionId?, includeState? }`.
+    /// Reads `{ model?, escalationModel?, provider?, escalationProvider?, probeProvider?, sessionId?, runId?, now?, maxCheckpointBytes?, includeState? }`.
     pub fn from_json(value: &Value) -> Self {
         let text = |key: &str| get(value, key).and_then(Value::as_str).map(str::to_owned);
         SessionOptions {
@@ -74,8 +84,271 @@ impl SessionOptions {
             escalation_model: text("escalationModel"),
             provider: text("provider"),
             escalation_provider: text("escalationProvider"),
+            probe_provider: text("probeProvider"),
             session_id: text("sessionId"),
+            run_id: text("runId"),
+            now: text("now"),
+            max_checkpoint_bytes: get(value, "maxCheckpointBytes").and_then(Value::as_u64).map(|n| n as usize),
             include_state: get(value, "includeState").and_then(Value::as_bool).unwrap_or(false),
+        }
+    }
+}
+
+/// Deterministic wait token matching TypeScript `computeWaitToken`.
+pub fn compute_wait_token(run_id: Option<&str>, flow_name: &str, current_node: &str, resumes: u64) -> String {
+    sha256_canonical(&Value::Array(vec![
+        Value::from(run_id.unwrap_or("")),
+        Value::from(flow_name),
+        Value::from(current_node),
+        Value::from(resumes),
+    ]))
+}
+
+/// Deterministic probe idempotency key matching TypeScript `computeProbeIdempotencyKey`.
+pub fn compute_probe_idempotency_key(
+    run_id: Option<&str>,
+    flow_name: &str,
+    node_id: &str,
+    resumes: u64,
+    params: &Value,
+) -> String {
+    sha256_canonical(&Value::Array(vec![
+        Value::from(run_id.unwrap_or("")),
+        Value::from(flow_name),
+        Value::from(node_id),
+        Value::from(resumes),
+        params.clone(),
+    ]))
+}
+
+/// What a probe node asks the host to fetch from an external read-only source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbeRequest {
+    pub node_id: String,
+    pub source: String,
+    pub params: Value,
+    pub schema: Value,
+    pub data_collection: String,
+    pub idempotency_key: String,
+}
+
+impl ProbeRequest {
+    pub fn to_json(&self) -> Value {
+        object([
+            ("nodeId", Value::from(self.node_id.clone())),
+            ("source", Value::from(self.source.clone())),
+            ("params", self.params.clone()),
+            ("schema", self.schema.clone()),
+            ("dataCollection", Value::from(self.data_collection.clone())),
+            ("idempotencyKey", Value::from(self.idempotency_key.clone())),
+        ])
+    }
+}
+
+fn default_retryable(code: &str) -> bool {
+    matches!(code, "source_error" | "timeout" | "rate_limited" | "network")
+}
+
+fn to_probe_error_code(code: &str) -> String {
+    if PROBE_ERROR_CODES.contains(&code) {
+        code.to_owned()
+    } else {
+        "source_error".to_owned()
+    }
+}
+
+/// A probe adapter's reply, or the error the host hit.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProbeResponse {
+    Ok { value: Value, receipt_id: Option<String>, meta: ResponseMeta },
+    Error {
+        code: String,
+        retryable: Option<bool>,
+        receipt_id: Option<String>,
+        attempted: Option<bool>,
+        meta: ResponseMeta,
+    },
+}
+
+impl ProbeResponse {
+    /// Reads `{ outcome: { status: "ok", value, receiptId? } | { status: "error", code, retryable?, receiptId? }, provider?, id?, usage? }`,
+    /// or shorthand `{ value, ... }` / `{ error: code, retryable?, attempted?, ... }`.
+    pub fn from_json(value: &Value) -> Self {
+        let meta = ResponseMeta::from_json(value);
+        if let Some(outcome) = get(value, "outcome") {
+            let status = get(outcome, "status").and_then(Value::as_str);
+            let receipt_id = get(outcome, "receiptId").and_then(Value::as_str).map(str::to_owned).or_else(|| meta.id.clone());
+            if status == Some("ok") {
+                return ProbeResponse::Ok {
+                    value: get(outcome, "value").cloned().unwrap_or(Value::Null),
+                    receipt_id,
+                    meta,
+                };
+            }
+            let code = to_probe_error_code(get(outcome, "code").and_then(Value::as_str).unwrap_or("source_error"));
+            let attempted = get(value, "attempted").and_then(Value::as_bool).or(Some(code != "unsupported"));
+            return ProbeResponse::Error {
+                code,
+                retryable: get(outcome, "retryable").and_then(Value::as_bool),
+                receipt_id,
+                attempted,
+                meta,
+            };
+        }
+        if let Some(code) = get(value, "error") {
+            let code = to_probe_error_code(code.as_str().unwrap_or("source_error"));
+            let receipt_id = get(value, "receiptId").and_then(Value::as_str).map(str::to_owned).or_else(|| meta.id.clone());
+            return ProbeResponse::Error {
+                attempted: get(value, "attempted").and_then(Value::as_bool).or(Some(code != "unsupported")),
+                code,
+                retryable: get(value, "retryable").and_then(Value::as_bool),
+                receipt_id,
+                meta,
+            };
+        }
+        let receipt_id = get(value, "receiptId").and_then(Value::as_str).map(str::to_owned).or_else(|| meta.id.clone());
+        if let Some(v) = get(value, "value") {
+            return ProbeResponse::Ok { value: v.clone(), receipt_id, meta };
+        }
+        ProbeResponse::Error {
+            code: "bad_json".into(),
+            retryable: Some(false),
+            receipt_id,
+            attempted: Some(true),
+            meta,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResumeTriggerEvent {
+    pub name: String,
+    pub schema: Option<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResumeTrigger {
+    pub after_ms: Option<u64>,
+    pub deadline_at: Option<String>,
+    pub events: Vec<ResumeTriggerEvent>,
+    pub cancellable: bool,
+}
+
+impl ResumeTrigger {
+    pub fn to_json(&self) -> Value {
+        let mut fields = Vec::new();
+        if let Some(ms) = self.after_ms {
+            fields.push(("afterMs", Value::from(ms)));
+        }
+        if let Some(d) = &self.deadline_at {
+            fields.push(("deadlineAt", Value::from(d.clone())));
+        }
+        if !self.events.is_empty() {
+            let evs = self
+                .events
+                .iter()
+                .map(|e| {
+                    let mut ef = vec![("name", Value::from(e.name.clone()))];
+                    if let Some(s) = &e.schema {
+                        ef.push(("schema", s.clone()));
+                    }
+                    object(ef)
+                })
+                .collect();
+            fields.push(("events", Value::Array(evs)));
+        }
+        fields.push(("cancellable", Value::from(self.cancellable)));
+        object(fields)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CheckpointUsage {
+    pub judge_calls: u32,
+    pub escalate_calls: u32,
+    pub probe_calls: u32,
+    pub total_cost_usd: Option<f64>,
+}
+
+impl CheckpointUsage {
+    pub fn to_json(&self) -> Value {
+        object([
+            ("judgeCalls", Value::from(self.judge_calls)),
+            ("escalateCalls", Value::from(self.escalate_calls)),
+            ("probeCalls", Value::from(self.probe_calls)),
+            ("totalCostUsd", self.total_cost_usd.map_or(Value::Null, num)),
+        ])
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checkpoint {
+    pub checkpoint_version: u32,
+    pub flow_name: String,
+    pub flow_version: String,
+    pub flow_hash: String,
+    pub run_id: Option<String>,
+    pub current_node: String,
+    pub input: Value,
+    pub store: Value,
+    pub resumes: u64,
+    pub usage: CheckpointUsage,
+    pub resume_trigger: ResumeTrigger,
+    pub suspended_at: String,
+    pub wait_token: String,
+}
+
+impl Checkpoint {
+    pub fn to_json(&self) -> Value {
+        let mut fields = vec![
+            ("checkpointVersion", Value::from(self.checkpoint_version)),
+            ("flowName", Value::from(self.flow_name.clone())),
+            ("flowVersion", Value::from(self.flow_version.clone())),
+            ("flowHash", Value::from(self.flow_hash.clone())),
+        ];
+        if let Some(run_id) = &self.run_id {
+            fields.push(("runId", Value::from(run_id.clone())));
+        }
+        fields.extend([
+            ("currentNode", Value::from(self.current_node.clone())),
+            ("input", self.input.clone()),
+            ("store", self.store.clone()),
+            ("resumes", Value::from(self.resumes)),
+            ("usage", self.usage.to_json()),
+            ("resumeTrigger", self.resume_trigger.to_json()),
+            ("suspendedAt", Value::from(self.suspended_at.clone())),
+            ("waitToken", Value::from(self.wait_token.clone())),
+        ]);
+        object(fields)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResumeInput {
+    Timer { fired_at: Option<String> },
+    Deadline { fired_at: Option<String> },
+    Cancel { reason: Option<String> },
+    Event { name: String, payload: Value, event_id: Option<String> },
+}
+
+impl ResumeInput {
+    pub fn from_json(value: &Value) -> Result<Self, Vec<Issue>> {
+        let text = |key: &str| get(value, key).and_then(Value::as_str).map(str::to_owned);
+        match get(value, "kind").and_then(Value::as_str) {
+            Some("timer") => Ok(ResumeInput::Timer { fired_at: text("firedAt") }),
+            Some("deadline") => Ok(ResumeInput::Deadline { fired_at: text("firedAt") }),
+            Some("cancel") => Ok(ResumeInput::Cancel { reason: text("reason") }),
+            Some("event") => {
+                let Some(name) = text("name") else {
+                    return Err(vec![Issue { path: "$.resume.name".into(), message: "Expected an event name".into() }]);
+                };
+                Ok(ResumeInput::Event {
+                    name,
+                    payload: get(value, "payload").cloned().unwrap_or(Value::Null),
+                    event_id: text("eventId"),
+                })
+            }
+            _ => Err(vec![Issue { path: "$.resume.kind".into(), message: "Unknown resume kind".into() }]),
         }
     }
 }
@@ -247,7 +520,12 @@ impl fmt::Display for EvalError {
                 write!(f, "Invalid jevy input: {}", parts.join("; "))
             }
             EvalError::Execution { code, node_id } => {
-                let suffix = if code == "aborted" || code == "model_mismatch" { "" } else { " with no failure branch" };
+                let direct = matches!(
+                    code.as_str(),
+                    "aborted" | "model_mismatch" | "suspended" | "invalid_wait"
+                        | "checkpoint_too_large" | "resume_limit" | "arithmetic_overflow"
+                );
+                let suffix = if direct { "" } else { " with no failure branch" };
                 write!(f, "jevy stopped at \"{node_id}\" ({code}){suffix}")
             }
             EvalError::Compile { diagnostics } => {
@@ -293,6 +571,7 @@ pub struct Trace {
     pub flow_version: String,
     pub judge_calls: u32,
     pub escalate_calls: u32,
+    pub probe_calls: Option<u32>,
     /// `None` when any attempted call had unknown cost.
     pub total_cost_usd: Option<f64>,
     /// Steps in the reference `TraceStep` shape (without wall-clock latency or memo hashes).
@@ -301,14 +580,18 @@ pub struct Trace {
 
 impl Trace {
     pub fn to_json(&self) -> Value {
-        object([
+        let mut fields = vec![
             ("steps", Value::Array(self.steps.clone())),
             ("totalCostUsd", self.total_cost_usd.map_or(Value::Null, num)),
             ("judgeCalls", Value::from(self.judge_calls)),
             ("escalateCalls", Value::from(self.escalate_calls)),
             ("flowName", Value::from(self.flow_name.clone())),
             ("flowVersion", Value::from(self.flow_version.clone())),
-        ])
+        ];
+        if let Some(probes) = self.probe_calls {
+            fields.push(("probeCalls", Value::from(probes)));
+        }
+        object(fields)
     }
 }
 
@@ -316,6 +599,8 @@ impl Trace {
 pub enum Step {
     NeedJudgment(JudgmentRequest),
     NeedEscalation(EscalateRequest),
+    NeedProbe(ProbeRequest),
+    Suspended { checkpoint: Checkpoint, trace: Trace },
     Done { output: Value, trace: Trace },
     Failed(EvalError),
 }
@@ -329,6 +614,14 @@ impl Step {
             Step::NeedEscalation(request) => {
                 object([("status", Value::from("need_escalation")), ("request", request.to_json())])
             }
+            Step::NeedProbe(request) => {
+                object([("status", Value::from("need_probe")), ("request", request.to_json())])
+            }
+            Step::Suspended { checkpoint, trace } => object([
+                ("status", Value::from("suspended")),
+                ("checkpoint", checkpoint.to_json()),
+                ("trace", trace.to_json()),
+            ]),
             Step::Done { output, trace } => object([
                 ("status", Value::from("done")),
                 ("output", output.clone()),
@@ -396,6 +689,12 @@ impl Metrics {
 enum CallResult {
     Judge { metrics: Metrics, observations: Map<String, Value>, error_code: Option<String> },
     Escalate { metrics: Metrics, result: Result<Value, String> },
+    Probe {
+        metrics: Metrics,
+        idempotency_key: String,
+        receipt_id: Option<String>,
+        result: Result<Value, (String, bool)>,
+    },
 }
 
 struct Selection {
@@ -418,7 +717,13 @@ pub struct Session {
     flow: Arc<CompiledFlow>,
     options: SessionOptions,
     input: Value,
+    store: Value,
     bindings: Map<String, Value>,
+    locals: Map<String, Value>,
+    resumes: u64,
+    run_id: Option<String>,
+    prior_usage: CheckpointUsage,
+    pending_resume: Option<ResumeInput>,
     node_id: String,
     trace: Trace,
     phase: Phase,
@@ -434,7 +739,7 @@ fn return_id(node_id: &str, branch: &str) -> String {
 
 fn next_id(node_id: &str, selection: &Selection) -> String {
     match &selection.target.kind {
-        TargetKind::Goto(name) => name.clone(),
+        TargetKind::Goto { name, .. } => name.clone(),
         TargetKind::Return(_) => return_id(node_id, &selection.branch),
     }
 }
@@ -486,37 +791,160 @@ fn apply_answer(question: &CompiledQuestion, observation: &QuestionObservation) 
     }
 }
 
+fn validate_checkpoint(flow: &CompiledFlow, raw: &Value) -> Result<(String, Value, Value, u64, Option<String>, CheckpointUsage), Vec<Issue>> {
+    let fail = |path: &str, message: &str| Err(vec![Issue { path: path.into(), message: message.into() }]);
+    let Some(map) = raw.as_object() else {
+        return fail("$.checkpoint", "Expected a checkpoint object");
+    };
+    if map.get("checkpointVersion").and_then(Value::as_u64) != Some(1) {
+        return fail("$.checkpoint.checkpointVersion", "Expected checkpointVersion 1");
+    }
+    if map.get("flowName").and_then(Value::as_str) != Some(flow.name.as_str()) {
+        return fail("$.checkpoint.flowName", &format!("Expected flow \"{}\"", flow.name));
+    }
+    let Some(current_node) = map.get("currentNode").and_then(Value::as_str) else {
+        return fail("$.checkpoint.currentNode", "Expected a node name");
+    };
+    if !matches!(flow.nodes.get(current_node), Some(CompiledNode::Wait { .. })) {
+        return fail("$.checkpoint.currentNode", &format!("Unknown wait node \"{current_node}\""));
+    }
+    let Some(resumes) = map.get("resumes").and_then(Value::as_u64) else {
+        return fail("$.checkpoint.resumes", "Expected a non-negative integer");
+    };
+    let Some(input) = map.get("input").filter(|v| v.is_object()) else {
+        return fail("$.checkpoint.input", "Expected an input record");
+    };
+    let store = match map.get("store") {
+        None => Value::Object(Map::new()),
+        Some(v) if v.is_object() => v.clone(),
+        Some(_) => return fail("$.checkpoint.store", "Expected a store record"),
+    };
+    let Some(u) = map.get("usage").and_then(Value::as_object) else {
+        return fail("$.checkpoint.usage", "Expected usage metadata");
+    };
+    let u32_field = |key: &str| {
+        u.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or_else(|| vec![Issue { path: format!("$.checkpoint.usage.{key}"), message: "Expected a non-negative integer".into() }])
+    };
+    let judge_calls = u32_field("judgeCalls")?;
+    let escalate_calls = u32_field("escalateCalls")?;
+    let probe_calls = u32_field("probeCalls")?;
+    let total_cost_usd = match u.get("totalCostUsd") {
+        Some(Value::Null) => None,
+        Some(v) => match v.as_f64().filter(|n| n.is_finite()) {
+            Some(n) => Some(n),
+            None => return fail("$.checkpoint.usage.totalCostUsd", "Expected a finite number or null"),
+        },
+        None => return fail("$.checkpoint.usage.totalCostUsd", "Expected a finite number or null"),
+    };
+    let run_id = match map.get("runId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => return fail("$.checkpoint.runId", "Expected a string"),
+    };
+    Ok((
+        current_node.to_owned(),
+        input.clone(),
+        store,
+        resumes,
+        run_id,
+        CheckpointUsage { judge_calls, escalate_calls, probe_calls, total_cost_usd },
+    ))
+}
+
+fn flow_semantic_hash(flow: &CompiledFlow) -> String {
+    let nodes: Vec<Value> = flow.nodes.iter().map(|(name, node)| object([("name", Value::from(name.clone())), ("kind", Value::from(node.kind()))])).collect();
+    sha256_canonical(&object([
+        ("name", Value::from(flow.name.clone())),
+        ("version", Value::from(flow.version.clone())),
+        ("start", Value::from(flow.start.clone())),
+        ("dataCollection", Value::from(flow.data_collection.clone())),
+        ("nodes", Value::Array(nodes)),
+    ]))
+}
+
 impl Session {
     /// Starts a run. Input validation happens on the first [`Session::step`].
     pub fn new(flow: impl Into<Arc<CompiledFlow>>, input: &Value, options: SessionOptions) -> Self {
-        let flow = flow.into();
+        Self::init(flow.into(), input, None, None, options)
+    }
+
+    /// Resumes a suspended flow from a serialized checkpoint and wakeup input.
+    pub fn resume(
+        flow: impl Into<Arc<CompiledFlow>>,
+        checkpoint: &Value,
+        resume: &Value,
+        options: SessionOptions,
+    ) -> Self {
+        Self::init(flow.into(), &Value::Null, Some(checkpoint), Some(resume), options)
+    }
+
+    fn init(
+        flow: Arc<CompiledFlow>,
+        raw_input: &Value,
+        checkpoint_json: Option<&Value>,
+        resume_json: Option<&Value>,
+        mut options: SessionOptions,
+    ) -> Self {
+        let has_probes = flow.nodes.values().any(|n| matches!(n, CompiledNode::Probe { .. }));
         let trace = Trace {
             flow_name: flow.name.clone(),
             flow_version: flow.version.clone(),
             judge_calls: 0,
             escalate_calls: 0,
+            probe_calls: has_probes.then_some(0),
             total_cost_usd: Some(0.0),
             steps: Vec::new(),
         };
+        let mut node_id = flow.start.clone();
+        let mut resumes = 0u64;
+        let mut run_id = options.run_id.clone();
+        let mut prior_usage = CheckpointUsage { judge_calls: 0, escalate_calls: 0, probe_calls: 0, total_cost_usd: Some(0.0) };
+        let mut pending_resume = None;
         let mut bindings = Map::new();
-        let checked = validate(&flow.input, input, Mode::Input, "$").and_then(|input| {
+
+        let checked = (|| -> Result<(Value, Value), Vec<Issue>> {
+            let (input_val, raw_store) = if let Some(cp) = checkpoint_json {
+                let (cnode, cinput, cstore, cresumes, crun_id, cusage) = validate_checkpoint(&flow, cp)?;
+                let rinput = ResumeInput::from_json(resume_json.unwrap_or(&Value::Null))?;
+                node_id = cnode;
+                resumes = cresumes;
+                if crun_id.is_some() {
+                    run_id = crun_id;
+                }
+                prior_usage = cusage;
+                pending_resume = Some(rinput);
+                (cinput, Some(cstore))
+            } else {
+                (raw_input.clone(), None)
+            };
+            let input = validate(&flow.input, &input_val, Mode::Input, "$")?;
             for path in &flow.scan_paths {
                 let list = path.split('.').try_fold(&input, get).and_then(Value::as_array);
                 if list.is_some_and(|rows| rows.len() as f64 > flow.max_scan_items) {
                     return Err(vec![Issue { path: format!("$.{path}"), message: "Array exceeds max_scan_items".into() }]);
                 }
             }
-            let scope = EvalScope { input: &input, answer: None, questions: None, bindings: None, row: None };
+            let store = match &flow.store {
+                Some(store_ty) => {
+                    let empty = Value::Object(Map::new());
+                    validate(store_ty, raw_store.as_ref().unwrap_or(&empty), Mode::Input, "$.store")?
+                }
+                None => Value::Object(Map::new()),
+            };
+            let scope = EvalScope { input: &input, store: None, answer: None, questions: None, bindings: None, locals: None, row: None };
             for b in &flow.bindings {
-                bindings.insert(b.name.clone(), evaluate(&b.value, &scope));
+                let val = evaluate_checked(&b.value, &scope, false).unwrap_or(Value::Null);
+                bindings.insert(b.name.clone(), val);
             }
-            Ok(input)
-        });
-        let (input, mut phase) = match checked {
-            Ok(input) => (input, Phase::Ready),
-            Err(issues) => (Value::Null, Phase::Finished(Step::Failed(EvalError::Input { issues }))),
+            Ok((input, store))
+        })();
+        let (input, store, mut phase) = match checked {
+            Ok((input, store)) => (input, store, Phase::Ready),
+            Err(issues) => (Value::Null, Value::Object(Map::new()), Phase::Finished(Step::Failed(EvalError::Input { issues }))),
         };
-        let mut options = options;
         if let Some((judge, chat)) = &flow.priced_models {
             if matches!(phase, Phase::Ready) {
                 for (id, node) in flow.nodes.iter() {
@@ -534,7 +962,10 @@ impl Session {
             options.model = Some(judge.clone());
             options.escalation_model = Some(chat.clone());
         }
-        Session { node_id: flow.start.clone(), flow, options, input, bindings, trace, phase }
+        Session {
+            node_id, flow, options, input, store, bindings, locals: Map::new(),
+            resumes, run_id, prior_usage, pending_resume, trace, phase,
+        }
     }
 
     pub fn flow(&self) -> &CompiledFlow {
@@ -600,11 +1031,49 @@ impl Session {
         self.run(Some(result))
     }
 
+    /// Supplies the answer to a pending [`Step::NeedProbe`].
+    pub fn supply_probe(&mut self, response: ProbeResponse) -> Step {
+        let idempotency_key = match &self.phase {
+            Phase::Waiting(Step::NeedProbe(req), _) => req.idempotency_key.clone(),
+            _ => return self.protocol_error("No probe is pending"),
+        };
+        let CompiledNode::Probe { returns, .. } = self.flow.nodes.get(&self.node_id).expect("pending node") else {
+            unreachable!()
+        };
+        let returns = returns.clone();
+        let provider = self.options.probe_provider.clone();
+        let result = match response {
+            ProbeResponse::Ok { value, receipt_id, meta } => {
+                let metrics = Metrics::from_meta(meta, provider);
+                let checked = validate(&returns, &value, Mode::Strict, "$")
+                    .map_err(|_| ("schema_violation".to_owned(), false));
+                CallResult::Probe { metrics, idempotency_key, receipt_id, result: checked }
+            }
+            ProbeResponse::Error { code, retryable, receipt_id, attempted, meta } => {
+                let code = to_probe_error_code(&code);
+                let att = attempted.unwrap_or(code != "unsupported");
+                let mut metrics = if att {
+                    Metrics::from_meta(meta, provider)
+                } else {
+                    Metrics::failed(provider, false)
+                };
+                metrics.attempted = att;
+                if !att {
+                    metrics.cost_usd = Some(0.0);
+                }
+                let retry = retryable.unwrap_or_else(|| default_retryable(&code));
+                CallResult::Probe { metrics, idempotency_key, receipt_id, result: Err((code, retry)) }
+            }
+        };
+        self.run(Some(result))
+    }
+
     /// Supplies a JSON response to whichever request is pending.
     pub fn supply_json(&mut self, response: &Value) -> Step {
         match &self.phase {
             Phase::Waiting(Step::NeedJudgment(_), _) => self.supply_judgment(JudgmentResponse::from_json(response)),
             Phase::Waiting(Step::NeedEscalation(_), _) => self.supply_escalation(EscalationResponse::from_json(response)),
+            Phase::Waiting(Step::NeedProbe(_), _) => self.supply_probe(ProbeResponse::from_json(response)),
             _ => self.protocol_error("No request is pending"),
         }
     }
@@ -620,6 +1089,16 @@ impl Session {
             step = match step {
                 Step::NeedJudgment(request) => self.supply_judgment(judge(&request)),
                 Step::NeedEscalation(request) => self.supply_escalation(escalate(&request)),
+                Step::NeedProbe(_request) => self.supply_probe(ProbeResponse::Error {
+                    code: "unsupported".into(),
+                    retryable: Some(false),
+                    receipt_id: None,
+                    attempted: Some(false),
+                    meta: ResponseMeta::default(),
+                }),
+                Step::Suspended { checkpoint, .. } => {
+                    return Err(EvalError::Execution { code: "suspended".into(), node_id: checkpoint.current_node });
+                }
                 Step::Done { output, trace } => return Ok((output, trace)),
                 Step::Failed(error) => return Err(error),
             }
@@ -644,21 +1123,40 @@ impl Session {
         step
     }
 
-    fn scope<'a>(&'a self, selection: &'a Selection) -> EvalScope<'a> {
+    fn base_scope(&self) -> EvalScope<'_> {
         EvalScope {
             input: &self.input,
+            store: self.flow.store.as_ref().map(|_| &self.store),
             bindings: Some(&self.bindings),
+            locals: (!self.locals.is_empty()).then_some(&self.locals),
             row: None,
-            answer: selection.answer.as_ref(),
-            questions: selection.answers.as_ref(),
+            answer: None,
+            questions: None,
         }
     }
 
-    fn arm_selection(&self, arms: &[Arm], answers: Option<Map<String, Value>>) -> (Selection, Value) {
+    fn scope<'a>(&'a self, selection: &'a Selection) -> EvalScope<'a> {
+        EvalScope {
+            answer: selection.answer.as_ref(),
+            questions: selection.answers.as_ref(),
+            ..self.base_scope()
+        }
+    }
+
+    fn arm_selection(&self, arms: &[Arm], answers: Option<Map<String, Value>>) -> Result<(Selection, Value), EvalError> {
         let mut rules = Vec::new();
-        let scope = EvalScope { input: &self.input, bindings: Some(&self.bindings), row: None, answer: None, questions: answers.as_ref() };
+        let scope = EvalScope { questions: answers.as_ref(), ..self.base_scope() };
         for (index, arm) in arms.iter().enumerate() {
-            let taken = arm.test.as_ref().map_or(true, |test| evaluate(test, &scope) == Value::Bool(true));
+            let taken = match arm.test.as_ref() {
+                None => true,
+                Some(test) => match evaluate_checked(test, &scope, false) {
+                    Ok(v) => v == Value::Bool(true),
+                    Err(ExprError::ArithmeticOverflow) => {
+                        return Err(EvalError::Execution { code: "arithmetic_overflow".into(), node_id: self.node_id.clone() });
+                    }
+                    Err(ExprError::Uncertain(_)) => unreachable!(),
+                },
+            };
             let text = arm.test.as_ref().map_or_else(|| "else".to_owned(), |t| format!("when {}", describe_expr(t)));
             rules.push(rule(text, taken));
             if taken {
@@ -667,23 +1165,33 @@ impl Session {
                     None => (Value::from("else"), "else".to_owned()),
                 };
                 let selection = Selection { output: None, branch, target: arm.target.clone(), rules: Some(rules), answers, answer: None };
-                return (selection, matched);
+                return Ok((selection, matched));
             }
         }
         unreachable!("every arm list ends in else")
     }
 
-    fn ordered_selection(&self, arms: &[Arm], after: usize, handler: &Target, answers: &Map<String, Value>, unresolved: &str) -> Selection {
-        let scope = EvalScope { input: &self.input, bindings: Some(&self.bindings), row: None, answer: None, questions: Some(answers) };
+    fn ordered_selection(
+        &self,
+        arms: &[Arm],
+        after: usize,
+        handler: &Target,
+        answers: &Map<String, Value>,
+        unresolved: &str,
+    ) -> Result<Selection, EvalError> {
+        let scope = EvalScope { questions: Some(answers), ..self.base_scope() };
         let mut rules = Vec::new();
         let mut blocked = unresolved.to_owned();
         for (index, arm) in arms.iter().take(after).enumerate() {
             let test = arm.test.as_ref().expect("handler precedes else");
             let text = format!("when {}", describe_expr(test));
             match evaluate_checked(test, &scope, true) {
-                Err(q) => {
+                Err(ExprError::Uncertain(q)) => {
                     blocked = q;
                     break;
+                }
+                Err(ExprError::ArithmeticOverflow) => {
+                    return Err(EvalError::Execution { code: "arithmetic_overflow".into(), node_id: self.node_id.clone() });
                 }
                 Ok(Value::Bool(true)) => {}
                 _ => {
@@ -694,25 +1202,28 @@ impl Session {
             let output = match &arm.target.kind {
                 TargetKind::Return(expr) => match evaluate_checked(expr, &scope, true) {
                     Ok(value) => Some(value),
-                    Err(q) => {
+                    Err(ExprError::Uncertain(q)) => {
                         blocked = q;
                         break;
+                    }
+                    Err(ExprError::ArithmeticOverflow) => {
+                        return Err(EvalError::Execution { code: "arithmetic_overflow".into(), node_id: self.node_id.clone() });
                     }
                 },
                 _ => None,
             };
             rules.push(rule(text, true));
-            return Selection {
+            return Ok(Selection {
                 branch: format!("when {}", index + 1),
                 target: arm.target.clone(),
                 output,
                 rules: Some(rules),
-                answers: None,
+                answers: Some(answers.clone()),
                 answer: None,
-            };
+            });
         }
         rules.push(rule(format!("on uncertain ({blocked})"), true));
-        Selection { branch: "on uncertain".into(), target: handler.clone(), output: None, rules: Some(rules), answers: None, answer: None }
+        Ok(Selection { branch: "on uncertain".into(), target: handler.clone(), output: None, rules: Some(rules), answers: None, answer: None })
     }
 
     fn projection(&self, state: &[Entry<Expr>], values: &Map<String, Value>, skipped: bool) -> Value {
@@ -738,7 +1249,10 @@ impl Session {
             let node = flow.nodes.get(&node_id).expect("compiled targets exist");
             let selection = match node {
                 CompiledNode::Guard { arms } => {
-                    let (selection, matched) = self.arm_selection(arms, None);
+                    let (selection, matched) = match self.arm_selection(arms, None) {
+                        Ok(res) => res,
+                        Err(err) => return self.finish(Step::Failed(err)),
+                    };
                     let step = object([
                         ("kind", Value::from("guard")),
                         ("nodeId", Value::from(node_id.clone())),
@@ -751,6 +1265,232 @@ impl Session {
                 }
                 CompiledNode::Leaf { target } => {
                     Selection { output: None, branch: "return".into(), target: target.clone(), rules: None, answers: None, answer: None }
+                }
+                CompiledNode::Wait { after_seconds, deadline, timer, events, on_deadline, limit, cancel, .. } => {
+                    if let Some(resume) = self.pending_resume.take() {
+                        let over_limit = flow.max_resumes.is_some_and(|cap| self.resumes >= cap);
+                        self.locals.clear();
+                        let selection = match resume {
+                            ResumeInput::Cancel { .. } => Selection {
+                                output: None, branch: "on cancel".into(), target: cancel.clone(),
+                                rules: Some(vec![rule("on cancel", true)]), answers: None, answer: None,
+                            },
+                            ResumeInput::Deadline { .. } => {
+                                let Some(target) = on_deadline else {
+                                    return self.finish(Step::Failed(EvalError::Input {
+                                        issues: vec![Issue { path: "$.resume".into(), message: format!("wait \"{node_id}\" does not handle deadline") }],
+                                    }));
+                                };
+                                Selection {
+                                    output: None, branch: "on deadline".into(), target: target.clone(),
+                                    rules: Some(vec![rule("on deadline", true)]), answers: None, answer: None,
+                                }
+                            }
+                            ResumeInput::Timer { .. } => {
+                                let Some(target) = timer else {
+                                    return self.finish(Step::Failed(EvalError::Input {
+                                        issues: vec![Issue { path: "$.resume".into(), message: format!("wait \"{node_id}\" does not handle timer") }],
+                                    }));
+                                };
+                                if over_limit {
+                                    let Some(lt) = limit else {
+                                        return self.finish(Step::Failed(EvalError::Execution { code: "resume_limit".into(), node_id }));
+                                    };
+                                    Selection {
+                                        output: None, branch: "on limit".into(), target: lt.clone(),
+                                        rules: Some(vec![rule("on limit", true)]), answers: None, answer: None,
+                                    }
+                                } else {
+                                    self.resumes += 1;
+                                    Selection {
+                                        output: None, branch: "on timer".into(), target: target.clone(),
+                                        rules: Some(vec![rule("on timer", true)]), answers: None, answer: None,
+                                    }
+                                }
+                            }
+                            ResumeInput::Event { name, payload, .. } => {
+                                let Some(ev) = events.iter().find(|e| e.name == name) else {
+                                    return self.finish(Step::Failed(EvalError::Input {
+                                        issues: vec![Issue { path: "$.resume.name".into(), message: format!("wait \"{node_id}\" does not handle event \"{name}\"") }],
+                                    }));
+                                };
+                                let checked_payload = if let Some(ty) = &ev.payload_type {
+                                    match validate(ty, &payload, Mode::Strict, "$.resume.payload") {
+                                        Ok(v) => v,
+                                        Err(issues) => return self.finish(Step::Failed(EvalError::Input { issues })),
+                                    }
+                                } else {
+                                    Value::Null
+                                };
+                                if over_limit {
+                                    let Some(lt) = limit else {
+                                        return self.finish(Step::Failed(EvalError::Execution { code: "resume_limit".into(), node_id }));
+                                    };
+                                    Selection {
+                                        output: None, branch: "on limit".into(), target: lt.clone(),
+                                        rules: Some(vec![rule("on limit", true)]), answers: None, answer: None,
+                                    }
+                                } else {
+                                    self.resumes += 1;
+                                    if let Some(bind) = &ev.bind {
+                                        self.locals.insert(bind.clone(), checked_payload);
+                                    }
+                                    let branch = format!("on event {}", crate::json::quote(&ev.name));
+                                    Selection {
+                                        output: None, branch: branch.clone(), target: ev.target.clone(),
+                                        rules: Some(vec![rule(branch, true)]), answers: None, answer: None,
+                                    }
+                                }
+                            }
+                        };
+                        self.trace.steps.push(object([
+                            ("kind", Value::from("wait")),
+                            ("nodeId", Value::from(node_id.clone())),
+                            ("suspended", Value::from(false)),
+                            ("matchedBranch", Value::from(selection.branch.clone())),
+                            ("rules", Value::Array(selection.rules.clone().unwrap_or_default())),
+                            ("next", Value::from(next_id(&node_id, &selection))),
+                        ]));
+                        selection
+                    } else if flow.max_resumes.is_some_and(|cap| self.resumes >= cap) {
+                        let Some(lt) = limit else {
+                            return self.finish(Step::Failed(EvalError::Execution { code: "resume_limit".into(), node_id }));
+                        };
+                        self.locals.clear();
+                        let selection = Selection {
+                            output: None, branch: "on limit".into(), target: lt.clone(),
+                            rules: Some(vec![rule("on limit", true)]), answers: None, answer: None,
+                        };
+                        self.trace.steps.push(object([
+                            ("kind", Value::from("wait")),
+                            ("nodeId", Value::from(node_id.clone())),
+                            ("suspended", Value::from(false)),
+                            ("matchedBranch", Value::from("on limit")),
+                            ("rules", Value::Array(selection.rules.clone().unwrap_or_default())),
+                            ("next", Value::from(next_id(&node_id, &selection))),
+                        ]));
+                        selection
+                    } else {
+                        let scope = self.base_scope();
+                        let after_ms = match after_seconds {
+                            None => None,
+                            Some(expr) => match evaluate_checked(expr, &scope, false) {
+                                Err(ExprError::ArithmeticOverflow) => {
+                                    return self.finish(Step::Failed(EvalError::Execution { code: "arithmetic_overflow".into(), node_id }));
+                                }
+                                Err(ExprError::Uncertain(_)) => unreachable!(),
+                                Ok(v) => {
+                                    let Some(secs) = v.as_f64().filter(|n| n.is_finite() && *n > 0.0) else {
+                                        return self.finish(Step::Failed(EvalError::Execution { code: "invalid_wait".into(), node_id }));
+                                    };
+                                    let ms = (secs * 1000.0).round();
+                                    if !ms.is_finite() || ms <= 0.0 || ms > 9_007_199_254_740_991.0 {
+                                        return self.finish(Step::Failed(EvalError::Execution { code: "invalid_wait".into(), node_id }));
+                                    }
+                                    Some(ms as u64)
+                                }
+                            },
+                        };
+                        let deadline_at = match deadline {
+                            None => None,
+                            Some(expr) => match evaluate_checked(expr, &scope, false) {
+                                Err(ExprError::ArithmeticOverflow) => {
+                                    return self.finish(Step::Failed(EvalError::Execution { code: "arithmetic_overflow".into(), node_id }));
+                                }
+                                Err(ExprError::Uncertain(_)) => unreachable!(),
+                                Ok(v) => {
+                                    let Some(text) = v.as_str().filter(|s| is_valid_iso_timestamp(s)) else {
+                                        return self.finish(Step::Failed(EvalError::Execution { code: "invalid_wait".into(), node_id }));
+                                    };
+                                    Some(text.to_owned())
+                                }
+                            },
+                        };
+                        let resume_trigger = ResumeTrigger {
+                            after_ms,
+                            deadline_at,
+                            events: events
+                                .iter()
+                                .map(|e| ResumeTriggerEvent { name: e.name.clone(), schema: e.schema.clone() })
+                                .collect(),
+                            cancellable: true,
+                        };
+                        let wait_token = compute_wait_token(self.run_id.as_deref(), &flow.name, &node_id, self.resumes);
+                        let usage = CheckpointUsage {
+                            judge_calls: self.prior_usage.judge_calls + self.trace.judge_calls,
+                            escalate_calls: self.prior_usage.escalate_calls + self.trace.escalate_calls,
+                            probe_calls: self.prior_usage.probe_calls + self.trace.probe_calls.unwrap_or(0),
+                            total_cost_usd: add_cost(self.prior_usage.total_cost_usd, self.trace.total_cost_usd),
+                        };
+                        let checkpoint = Checkpoint {
+                            checkpoint_version: 1,
+                            flow_name: flow.name.clone(),
+                            flow_version: flow.version.clone(),
+                            flow_hash: flow_semantic_hash(&flow),
+                            run_id: self.run_id.clone(),
+                            current_node: node_id.clone(),
+                            input: self.input.clone(),
+                            store: self.store.clone(),
+                            resumes: self.resumes,
+                            usage,
+                            resume_trigger: resume_trigger.clone(),
+                            suspended_at: self.options.now.clone().unwrap_or_else(|| "1970-01-01T00:00:00Z".into()),
+                            wait_token: wait_token.clone(),
+                        };
+                        let max_bytes = self.options.max_checkpoint_bytes.unwrap_or(DEFAULT_MAX_CHECKPOINT_BYTES);
+                        if stringify(&checkpoint.to_json()).len() > max_bytes {
+                            return self.finish(Step::Failed(EvalError::Execution { code: "checkpoint_too_large".into(), node_id }));
+                        }
+                        self.trace.steps.push(object([
+                            ("kind", Value::from("wait")),
+                            ("nodeId", Value::from(node_id.clone())),
+                            ("suspended", Value::from(true)),
+                            ("trigger", resume_trigger.to_json()),
+                            ("waitToken", Value::from(wait_token)),
+                            ("rules", Value::Array(vec![rule("suspend", true)])),
+                            ("next", Value::from(node_id.clone())),
+                        ]));
+                        return self.finish(Step::Suspended { checkpoint, trace: self.trace.clone() });
+                    }
+                }
+                CompiledNode::Probe { source, params, schema, .. } => {
+                    let (projection, result) = if let Some(result) = incoming.take() {
+                        let Phase::Waiting(_, projection) = &mut self.phase else { unreachable!() };
+                        (projection.take(), result)
+                    } else {
+                        let scope = self.base_scope();
+                        let mut values = Map::new();
+                        for item in params {
+                            let val = match evaluate_checked(&item.value, &scope, false) {
+                                Ok(v) => v,
+                                Err(ExprError::ArithmeticOverflow) => {
+                                    return self.finish(Step::Failed(EvalError::Execution { code: "arithmetic_overflow".into(), node_id }));
+                                }
+                                Err(ExprError::Uncertain(_)) => unreachable!(),
+                            };
+                            values.insert(item.name.clone(), val);
+                        }
+                        let params_json = Value::Object(values.clone());
+                        let idempotency_key = compute_probe_idempotency_key(
+                            self.run_id.as_deref(), &flow.name, &node_id, self.resumes, &params_json,
+                        );
+                        let projection = self.projection(params, &values, false);
+                        let step = Step::NeedProbe(ProbeRequest {
+                            node_id: node_id.clone(),
+                            source: source.clone(),
+                            params: params_json,
+                            schema: schema.clone(),
+                            data_collection: flow.data_collection.clone(),
+                            idempotency_key,
+                        });
+                        self.phase = Phase::Waiting(step.clone(), projection);
+                        return step;
+                    };
+                    self.phase = Phase::Ready;
+                    match self.observe(node, &node_id, None, projection, result) {
+                        Ok(selection) => selection,
+                        Err(error) => return self.finish(Step::Failed(error)),
+                    }
                 }
                 CompiledNode::Judge { model, state, state_types, .. }
                 | CompiledNode::Escalate { model, state, state_types, .. } => {
@@ -766,8 +1506,7 @@ impl Session {
                         let Phase::Waiting(_, projection) = &mut self.phase else { unreachable!() };
                         (projection.take(), result)
                     } else {
-                        let scope =
-                            EvalScope { input: &self.input, bindings: Some(&self.bindings), row: None, answer: None, questions: None };
+                        let scope = self.base_scope();
                         let mut values = Map::new();
                         let mut media = Vec::new();
                         for (item, ty) in state.iter().zip(state_types) {
@@ -825,10 +1564,35 @@ impl Session {
             };
 
             let TargetKind::Return(expr) = &selection.target.kind else {
+                let updates = selection.target.goto_updates();
+                if !updates.is_empty() {
+                    let scope = self.scope(&selection);
+                    let mut next_store = self.store.as_object().cloned().unwrap_or_default();
+                    for entry in updates {
+                        let val = match evaluate_checked(&entry.value, &scope, false) {
+                            Ok(v) => v,
+                            Err(ExprError::ArithmeticOverflow) => {
+                                return self.finish(Step::Failed(EvalError::Execution { code: "arithmetic_overflow".into(), node_id }));
+                            }
+                            Err(ExprError::Uncertain(_)) => unreachable!(),
+                        };
+                        next_store.insert(entry.name.clone(), val);
+                    }
+                    self.store = Value::Object(next_store);
+                }
                 self.node_id = selection.target.goto_name().expect("goto").to_owned();
                 continue;
             };
-            let value = selection.output.as_ref().cloned().unwrap_or_else(|| evaluate(expr, &self.scope(&selection)));
+            let value = match selection.output.as_ref().cloned() {
+                Some(v) => v,
+                None => match evaluate_checked(expr, &self.scope(&selection), false) {
+                    Ok(v) => v,
+                    Err(ExprError::ArithmeticOverflow) => {
+                        return self.finish(Step::Failed(EvalError::Execution { code: "arithmetic_overflow".into(), node_id }));
+                    }
+                    Err(ExprError::Uncertain(_)) => unreachable!(),
+                },
+            };
             let output = match validate(&flow.output, &value, Mode::Output, "$") {
                 Ok(output) => output,
                 Err(_) => {
@@ -863,14 +1627,72 @@ impl Session {
             answers: None,
             answer: None,
         };
-        let (metrics, cancelled) = match &result {
-            CallResult::Judge { metrics, error_code, .. } => (metrics, aborted(error_code)),
-            CallResult::Escalate { metrics, result } => (metrics, matches!(result, Err(e) if e == "aborted")),
+        let (metrics, cancelled, check_model) = match &result {
+            CallResult::Judge { metrics, error_code, .. } => (metrics, aborted(error_code), true),
+            CallResult::Escalate { metrics, result } => (metrics, matches!(result, Err(e) if e == "aborted"), true),
+            CallResult::Probe { metrics, result, .. } => (metrics, matches!(result, Err((e, _)) if e == "aborted"), false),
         };
-        if self.flow.priced_models.is_some() && !cancelled && metrics.response_model.is_some() && metrics.response_model != model {
+        if check_model && self.flow.priced_models.is_some() && !cancelled && metrics.response_model.is_some() && metrics.response_model != model {
             return Err(EvalError::Execution { code: "model_mismatch".into(), node_id: node_id.into() });
         }
         match (node, result) {
+            (
+                CompiledNode::Probe { source, bind, error_bind, error, then, .. },
+                CallResult::Probe { metrics, idempotency_key, receipt_id, result },
+            ) => {
+                if let Err((code, _)) = &result {
+                    if code == "aborted" {
+                        return Err(EvalError::Execution { code: "aborted".into(), node_id: node_id.into() });
+                    }
+                }
+                let (branch, target, succeeded, err_info) = match result {
+                    Ok(value) => {
+                        self.locals.insert(bind.clone(), value);
+                        ("then", then.clone(), true, None)
+                    }
+                    Err((code, retryable)) => {
+                        if let Some(eb) = error_bind {
+                            self.locals.insert(eb.clone(), object([("code", Value::from(code.clone())), ("retryable", Value::from(retryable))]));
+                        }
+                        ("on error", error.clone(), false, Some((code, retryable)))
+                    }
+                };
+                let selection = Selection {
+                    output: None,
+                    branch: branch.into(),
+                    target,
+                    rules: Some(vec![rule(branch, true)]),
+                    answers: None,
+                    answer: None,
+                };
+                let mut fields = vec![
+                    ("kind", Value::from("probe")),
+                    ("nodeId", Value::from(node_id)),
+                    ("source", Value::from(source.clone())),
+                    ("provider", opt_string(metrics.provider.as_deref())),
+                    ("receiptId", opt_string(receipt_id.as_deref())),
+                    ("idempotencyKey", Value::from(idempotency_key)),
+                    ("projection", projection),
+                    ("rules", Value::Array(selection.rules.clone().unwrap_or_default())),
+                    ("succeeded", Value::from(succeeded)),
+                    ("matchedBranch", Value::from(branch)),
+                    ("next", Value::from(next_id(node_id, &selection))),
+                    ("costUsd", metrics.cost_usd.map_or(Value::Null, num)),
+                    ("replayed", Value::from(false)),
+                    ("attempted", Value::from(metrics.attempted)),
+                ];
+                if let Some(usage) = &metrics.usage {
+                    fields.push(("usage", usage.clone()));
+                }
+                if let Some((code, retryable)) = err_info {
+                    fields.push(("errorCode", Value::from(code)));
+                    fields.push(("retryable", Value::from(retryable)));
+                }
+                self.trace.steps.push(object(fields));
+                self.trace.probe_calls = Some(self.trace.probe_calls.unwrap_or(0) + u32::from(metrics.attempted));
+                self.trace.total_cost_usd = add_cost(self.trace.total_cost_usd, metrics.cost_usd);
+                Ok(selection)
+            }
             (
                 CompiledNode::Judge { questions, uncertain, error, routing, .. },
                 CallResult::Judge { metrics, observations, error_code },
@@ -938,7 +1760,7 @@ impl Session {
                 } else if let (Some(q), Some(handler)) = (unresolved, uncertain) {
                     match routing {
                         crate::ast::Routing::Route { arms, uncertain_after: Some(after) } => {
-                            self.ordered_selection(arms, *after, handler, &answers, &q.name)
+                            self.ordered_selection(arms, *after, handler, &answers, &q.name)?
                         }
                         _ => simple("on uncertain", handler),
                     }
@@ -959,7 +1781,7 @@ impl Session {
                                 answer: None,
                             }
                         }
-                        crate::ast::Routing::Route { arms, .. } => self.arm_selection(arms, Some(answers.clone())).0,
+                        crate::ast::Routing::Route { arms, .. } => self.arm_selection(arms, Some(answers.clone()))?.0,
                     }
                 };
                 let mut fields = metrics.fields();
@@ -1103,5 +1925,99 @@ escalate retry { state: [input.text] ask: "Pick a color." returns: output on err
             panic!("expected done")
         };
         assert_eq!(output, json!({ "color": "red" }));
+    }
+
+    #[test]
+    fn durable_watch_suspends_resumes_and_hashes_deterministically() {
+        let source = r#"flow Watch 1.0.0 {
+  max_calls: 5
+  max_probes: 5
+  max_resumes: 4
+}
+type Batch = { items: string[], next_cursor: string? }
+input { query: string, cadence: number = 60, deadline: string }
+store { checks: number = 0, errors: number = 0, cursor: string? = null }
+output { status: "matched" | "no_match" | "source_error" | "cancelled", checks: number, errors: number }
+start -> fetch
+probe fetch {
+  source: "web_search"
+  params: { query: input.query, cursor: store.cursor }
+  returns: Batch as batch
+  on error as err -> handle_err
+  then -> check_empty
+}
+guard handle_err {
+  when not err.retryable -> return { status: "source_error", checks: store.checks, errors: store.errors + 1 }
+  else -> rest with { errors: store.errors + 1 }
+}
+guard check_empty {
+  when len(batch.items) == 0 -> rest with { checks: store.checks + 1, cursor: batch.next_cursor ?? store.cursor }
+  else -> assess
+}
+judge assess {
+  state: { items: batch.items }
+  hit: bool { ask: "Matched?" }
+  on error -> rest with { errors: store.errors + 1 }
+  route {
+    when hit -> return { status: "matched", checks: store.checks + 1, errors: store.errors }
+    else -> rest with { checks: store.checks + 1, cursor: batch.next_cursor ?? store.cursor }
+  }
+}
+wait rest {
+  after_seconds: input.cadence
+  deadline: input.deadline
+  on timer -> fetch
+  on event "push" as batch: Batch -> check_empty
+  on deadline -> done_expired
+  on limit -> done_expired
+  on cancel -> return { status: "cancelled", checks: store.checks, errors: store.errors }
+}
+guard done_expired {
+  when store.checks == 0 and store.errors > 0 -> return { status: "source_error", checks: store.checks, errors: store.errors }
+  else -> return { status: "no_match", checks: store.checks, errors: store.errors }
+}"#;
+        let flow = Arc::new(compile(source, &CompilePolicy::default()).expect("compiles"));
+        let opts = SessionOptions {
+            run_id: Some("run-42".into()),
+            now: Some("2027-01-01T00:00:00Z".into()),
+            ..Default::default()
+        };
+        let mut s = Session::new(
+            flow.clone(),
+            &json!({ "query": "hello", "cadence": 60, "deadline": "2027-01-10T00:00:00Z" }),
+            opts.clone(),
+        );
+        let Step::NeedProbe(req) = s.step() else { panic!("expected probe") };
+        assert_eq!(req.idempotency_key.len(), 64);
+        assert_eq!(
+            req.idempotency_key,
+            compute_probe_idempotency_key(Some("run-42"), "Watch", "fetch", 0, &json!({ "cursor": null, "query": "hello" }))
+        );
+        let Step::Suspended { checkpoint, .. } = s.supply_probe(ProbeResponse::from_json(&json!({
+            "outcome": { "status": "ok", "value": { "items": [], "next_cursor": "c1" } },
+            "usage": { "cost": 0.002 }
+        }))) else {
+            panic!("expected suspended")
+        };
+        assert_eq!(checkpoint.store, json!({ "checks": 1, "errors": 0, "cursor": "c1" }));
+        assert_eq!(checkpoint.resumes, 0);
+        assert_eq!(checkpoint.usage.probe_calls, 1);
+        assert_eq!(checkpoint.usage.total_cost_usd, Some(0.002));
+        assert_eq!(checkpoint.wait_token, compute_wait_token(Some("run-42"), "Watch", "rest", 0));
+
+        // Resume via push event -> converges on check_empty -> assess -> matched
+        let mut s2 = Session::resume(
+            flow,
+            &checkpoint.to_json(),
+            &json!({ "kind": "event", "name": "push", "payload": { "items": ["found"], "next_cursor": "c2" } }),
+            opts,
+        );
+        let Step::NeedJudgment(_) = s2.step() else { panic!("expected judge") };
+        let Step::Done { output, .. } = s2.supply_judgment(JudgmentResponse::from_json(&json!({
+            "answers": { "hit": { "type": "bool", "p": 0.95 } }
+        }))) else {
+            panic!("expected done")
+        };
+        assert_eq!(output, json!({ "status": "matched", "checks": 2, "errors": 0 }));
     }
 }

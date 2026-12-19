@@ -5,7 +5,7 @@ description: Write, edit, typecheck, test, and visualize .jevy decision flows. L
 
 # jevy Authoring Skill
 
-Last updated: 2026-12-16 (jevy v0.4.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
+Last updated: 2026-12-18 (jevy v0.5.0) · Latest: https://raw.githubusercontent.com/sangddn/jevy/main/skills/jevy/SKILL.md
 
 `jevy` is a small, statically checked DSL for hybrid decision logic: deterministic rules (`tier == 1`, `deploy_age_min <= 30`) combined with System-1 / decision-model calls (TypeSafe Jev, OpenAI `gpt-6-luna`, Gemini Decision 1) in one self-contained file.
 
@@ -18,7 +18,7 @@ Last updated: 2026-12-16 (jevy v0.4.0) · Latest: https://raw.githubusercontent.
 
 ## Syntax Cheat Sheet
 
-Every `.jevy` file has five sections in order: `flow`, optional `type` aliases, `input`, `output`, `start -> <node>`, and one or more nodes (`guard`, `judge`, `escalate`, optional `leaf`).
+Every `.jevy` file has sections in order: `flow`, optional `type` aliases, `input`, optional `store`, `output`, optional `let` selectors, `start -> <node>`, and one or more nodes (`guard`, `probe`, `judge`, `escalate`, `wait`, optional `leaf`).
 
 ```jevy
 flow PagerRouter 0.2.0 {
@@ -101,7 +101,7 @@ judge read_alert {
 
 - **Types:** `string`, `number`, `boolean`, media (`image`, `audio`, `video`, `pdf` — input/state only), string literals `"a" | "b"`, arrays `T[]`, optional `T?`, records `{ k: T }`, type aliases.
 - **Media inputs:** runtime values are `{ url, mimeType? }` (strict `http(s)` URL or padded base64 `data:` URL) or `{ data, mimeType, filename? }` (canonical padded base64; mixed media unions like `image | pdf` require `mimeType` or a `data:` URL). Media values can be projected into `state:`, null-checked (`input.photo != null`), or counted in arrays (`len(input.photos)`), but cannot appear in `output` or take defaults. Provider support: OpenRouter/Jev (`image`, inline PNG/JPEG only), OpenAI (`image`), Gemini (`image`, `audio`, `video`, `pdf`); unsupported kinds fail closed to `on error` (`unsupported_media`).
-- **Operators (lowest to highest precedence):** `or`, `and`, `not`, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`), null coalesce (`??`), field access (`.`).
+- **Operators (lowest to highest precedence):** `or`, `and`, `not`, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not in`), additive (`+`, `-` on finite numbers), null coalesce (`??`), field access (`.`).
 - **Built-ins:** `starts_with(s, prefix)`, `ends_with(s, suffix)`, `contains(s, sub)`, `lower(s)`, `len(s_or_arr)`, `any_in(arr, targets)`.
 - **Question values in `route`:**
   - `q` itself evaluates to the winning label (`boolean` for `bool`, `string` for `choice`, `number` index `0..N-1` for `score`).
@@ -111,6 +111,7 @@ judge read_alert {
 - **Raw history** uses `any(input.runs, r => r.edited)` or `let latest = first(input.runs, r => r.finished)` between output and start. Check `latest == null` first. Select the newest finished record before checking its revision. Require complete, ordered rows and a header `max_scan_items` or policy `maxScanItems`. Overflow rejects the input. No nested scans or selector chains.
 - **Priority** uses `on error -> return "human" route { when blocked -> return "rework" on uncertain -> return "human" else -> return "pass" }`. An unresolved read immediately takes the handler. Place approvals after it. Outer uncertainty still preempts the whole route.
 - **Routing** can omit model pins. A host with a USD cap must price and execute the same concrete model. Recompile on route changes. Explicitly project only model-visible state.
+- **External evidence (`probe`) & durable `wait`:** Use `probe <name> { source: "...", params: { ... }, returns: T [as var], on error [as err] -> ..., then -> ... }` for read-only host-supplied evidence; bindings converge across DAG joins when name and type match. Use top-level `store { field: Type = default }` + `-> node with { field: expr }` + `wait <name> { after_seconds?, deadline?, on timer?, on event "<ev>" [as v: T]?, on deadline?, on limit?, on cancel }` for multi-day watches. Cyclic waits require `max_resumes` (`JY407`) and `on limit` (`JY108`). Check upgrade compatibility with `isResumeCompatible(oldFlow, newFlow)`.
 
 ## Common Mistakes to Avoid
 
@@ -132,9 +133,10 @@ judge read_alert {
 | `JY104` | Unknown target node | Fix typo in `-> target` |
 | `JY105` | Threshold cannot affect routing | Add `on uncertain`, a `default`, or check `.confident` |
 | `JY106` | Missing fallback on uncertainty/error | Add `on uncertain`, `on error`, or per-question `default` |
+| `JY108` | Incomplete `wait` contract | Pair `after_seconds`/`on timer`, `deadline`/`on deadline`, add wakeup, and add `on limit` for cyclic waits |
 | `JY201`–`JY204` | Scope, type, null-narrowing, or output mismatch | Narrow `T?` with `!= null`; match `output` schema |
-| `JY403`–`JY404` | Missing model pricing | Supply a valid host rate for the selected route |
+| `JY403`–`JY404` | Missing model or probe pricing | Supply a valid host rate (`probe:<source>` for probes) |
 | `JY405` | Missing or unsafe traversal bound | Set a safe limit for the complete input snapshot |
-| `JY401`–`JY402` | Worst-case calls or cost exceeds header budget | Raise `max_calls`/`max_cost_usd` or prune calls |
+| `JY401`–`JY402`, `JY406`–`JY407` | Worst-case calls, cost, probes, or resumes exceed budget | Raise header cap or prune paths; add `max_resumes` for cyclic waits |
 
 For full grammar, confidence math, and adapter details, read `docs/reference.md`.

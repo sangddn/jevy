@@ -5,7 +5,7 @@ use crate::ast::*;
 use crate::diagnostics::{Diagnostic, Reporter, Span};
 use crate::expr::indexmap_lite::IndexMap;
 use crate::expr::{infer, outcomes, state_shape, visit_expr, Known, QuestionType, Scope};
-use crate::json::{get, num, number_to_string, object, stringify, to_precision, token_estimate};
+use crate::json::{get, num, number_to_string, object, quote, stringify, to_precision, token_estimate};
 use crate::normalize::QuestionSpec;
 use crate::parser::parse_flow;
 use crate::pricing::*;
@@ -14,9 +14,28 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub const PROBE_ERROR_CODES: [&str; 8] = [
+    "source_error", "timeout", "rate_limited", "network",
+    "bad_json", "schema_violation", "unsupported", "aborted",
+];
+
+fn probe_error_type() -> Ty {
+    let code = union(PROBE_ERROR_CODES.iter().map(|c| literal_type(&Scalar::Str((*c).into()))).collect());
+    Arc::new(Type::Record(vec![
+        ResolvedField { name: "code".into(), ty: code, default: None },
+        ResolvedField { name: "retryable".into(), ty: boolean(), default: None },
+    ]))
+}
+
+fn types_equal(a: &Ty, b: &Ty) -> bool {
+    is_subtype(a, b, false) && is_subtype(b, a, false)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct StaticAnalysis {
     pub max_predicate_visits: Option<f64>,
+    pub max_probe_calls: Option<f64>,
+    pub max_resumes: Option<f64>,
     pub max_judge_calls: f64,
     pub max_escalate_calls: f64,
     pub max_total_calls: f64,
@@ -42,6 +61,12 @@ impl StaticAnalysis {
         if let Some(visits) = self.max_predicate_visits {
             result["maxPredicateVisits"] = num(visits);
         }
+        if let Some(probes) = self.max_probe_calls {
+            result["maxProbeCalls"] = num(probes);
+        }
+        if let Some(resumes) = self.max_resumes {
+            result["maxResumes"] = num(resumes);
+        }
         result
     }
 }
@@ -51,6 +76,8 @@ impl StaticAnalysis {
 pub struct CompilePolicy {
     pub require_zero_retention: bool,
     pub max_calls: Option<f64>,
+    pub max_probes: Option<f64>,
+    pub max_resumes: Option<f64>,
     pub max_scan_items: Option<f64>,
     pub max_cost_usd: Option<f64>,
     /// Merged over the default reference pricing.
@@ -62,7 +89,7 @@ pub struct CompilePolicy {
 }
 
 impl CompilePolicy {
-    /// Reads `{ requireZeroRetention?, maxCalls?, maxScanItems?, maxCostUsd?, pricing?, model?, escalationModel? }`.
+    /// Reads `{ requireZeroRetention?, maxCalls?, maxProbes?, maxResumes?, maxScanItems?, maxCostUsd?, pricing?, model?, escalationModel? }`.
     pub fn from_json(value: &Value) -> Self {
         let pricing = get(value, "pricing")
             .and_then(Value::as_object)
@@ -72,12 +99,23 @@ impl CompilePolicy {
             require_zero_retention: get(value, "requireZeroRetention").and_then(Value::as_bool).unwrap_or(false),
             max_scan_items: get(value, "maxScanItems").map(|v| v.as_f64().unwrap_or(f64::NAN)),
             max_calls: get(value, "maxCalls").and_then(Value::as_f64),
+            max_probes: get(value, "maxProbes").map(|v| v.as_f64().unwrap_or(f64::NAN)),
+            max_resumes: get(value, "maxResumes").map(|v| v.as_f64().unwrap_or(f64::NAN)),
             max_cost_usd: get(value, "maxCostUsd").and_then(Value::as_f64),
             pricing,
             model: get(value, "model").and_then(Value::as_str).map(str::to_owned),
             escalation_model: get(value, "escalationModel").and_then(Value::as_str).map(str::to_owned),
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledWaitEvent {
+    pub name: String,
+    pub bind: Option<String>,
+    pub payload_type: Option<Ty>,
+    pub schema: Option<Value>,
+    pub target: Target,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -118,6 +156,26 @@ pub enum CompiledNode {
         then: Target,
         error: Target,
     },
+    Probe {
+        source: String,
+        params: Vec<Entry<Expr>>,
+        returns: Ty,
+        schema: Value,
+        bind: String,
+        error_bind: Option<String>,
+        error: Target,
+        then: Target,
+    },
+    Wait {
+        after_seconds: Option<Expr>,
+        deadline: Option<Expr>,
+        timer: Option<Target>,
+        events: Vec<CompiledWaitEvent>,
+        on_deadline: Option<Target>,
+        limit: Option<Target>,
+        cancel: Target,
+        cyclic: bool,
+    },
 }
 
 impl CompiledNode {
@@ -127,6 +185,8 @@ impl CompiledNode {
             CompiledNode::Leaf { .. } => "leaf",
             CompiledNode::Judge { .. } => "judge",
             CompiledNode::Escalate { .. } => "escalate",
+            CompiledNode::Probe { .. } => "probe",
+            CompiledNode::Wait { .. } => "wait",
         }
     }
 }
@@ -143,7 +203,9 @@ pub struct CompiledFlow {
     pub bindings: Vec<Entry<Expr>>,
     pub scan_paths: Vec<String>,
     pub max_scan_items: f64,
+    pub max_resumes: Option<u64>,
     pub input: Ty,
+    pub store: Option<Ty>,
     pub output: Ty,
     /// `"deny"` unless the header says `data_collection: allow`.
     pub data_collection: String,
@@ -151,92 +213,268 @@ pub struct CompiledFlow {
     pub static_analysis: StaticAnalysis,
 }
 
-/// All targets of a node, in branch order, including inline returns.
-fn branch_targets(node: &Node) -> Vec<&Target> {
-    let mut targets: Vec<&Target> = Vec::new();
+/// All `(edge_name, target, repeating)` of a parsed node, in branch order.
+fn branch_edges(node: &Node) -> Vec<(String, &Target, bool)> {
+    let mut out = Vec::new();
     match &node.kind {
-        NodeKind::Leaf { target } => targets.push(target),
-        NodeKind::Guard { arms } => targets.extend(arms.iter().map(|a| &a.target)),
+        NodeKind::Leaf { target } => out.push(("return".into(), target, false)),
+        NodeKind::Guard { arms } => {
+            for (i, arm) in arms.iter().enumerate() {
+                let edge = if arm.test.is_some() { format!("when {}", i + 1) } else { "else".into() };
+                out.push((edge, &arm.target, false));
+            }
+        }
+        NodeKind::Probe { then, error, .. } => {
+            out.push(("then".into(), then, false));
+            out.push(("on error".into(), error, false));
+        }
+        NodeKind::Wait { timer, events, on_deadline, limit, cancel, .. } => {
+            if let Some(t) = timer {
+                out.push(("on timer".into(), &t.target, true));
+            }
+            for ev in events {
+                out.push((format!("on event {}", quote(&ev.name)), &ev.target, true));
+            }
+            if let Some(d) = on_deadline {
+                out.push(("on deadline".into(), &d.target, false));
+            }
+            if let Some(l) = limit {
+                out.push(("on limit".into(), &l.target, false));
+            }
+            out.push(("on cancel".into(), &cancel.target, false));
+        }
         NodeKind::Escalate { then, error, .. } => {
-            targets.extend(then.iter());
-            targets.push(error);
+            if let Some(t) = then {
+                out.push(("then".into(), t, false));
+            }
+            out.push(("on error".into(), error, false));
         }
         NodeKind::Judge { uncertain, error, routing, .. } => {
             if !matches!(routing, Routing::Route { uncertain_after: Some(_), .. }) {
-                targets.extend(uncertain.iter());
+                if let Some(u) = uncertain {
+                    out.push(("on uncertain".into(), u, false));
+                }
             }
-            targets.extend(error.iter());
+            if let Some(e) = error {
+                out.push(("on error".into(), e, false));
+            }
             match routing {
-                Routing::Match { branches, .. } => targets.extend(branches.iter().map(|b| &b.value)),
+                Routing::Match { branches, .. } => {
+                    for b in branches {
+                        out.push((b.name.clone(), &b.value, false));
+                    }
+                }
                 Routing::Route { arms, uncertain_after } => {
                     for (i, arm) in arms.iter().enumerate() {
                         if *uncertain_after == Some(i) {
-                            targets.extend(uncertain.iter());
+                            if let Some(u) = uncertain {
+                                out.push(("on uncertain".into(), u, false));
+                            }
                         }
-                        targets.push(&arm.target);
+                        let edge = if arm.test.is_some() { format!("when {}", i + 1) } else { "else".into() };
+                        out.push((edge, &arm.target, false));
                     }
                 }
             }
         }
     }
-    targets
+    out
 }
 
-fn goto_targets(node: &Node) -> Vec<Named> {
-    branch_targets(node).into_iter().filter_map(|t| t.goto_name().map(|name| Named { name: name.to_owned(), span: t.span })).collect()
+fn goto_targets(node: &Node, sync_only: bool) -> Vec<Named> {
+    branch_edges(node)
+        .into_iter()
+        .filter(|(_, _, repeating)| !sync_only || !*repeating)
+        .filter_map(|(_, t, _)| t.goto_name().map(|name| Named { name: name.to_owned(), span: t.span }))
+        .collect()
 }
 
-/// Forward facts for each node. Keep even parallel edges distinct until the meet.
-fn entry_facts(nodes: &IndexMap<&Node>, order: &[String], roots: &Known) -> HashMap<String, Known> {
-    let mut entries = HashMap::<String, Known>::new();
-    for name in order.iter().rev() {
-        let entry = entries.get(name).cloned().unwrap_or_default();
-        let mut send = |target: &Target, facts: &Known| {
-            if let Some(next) = target.goto_name() {
-                let kept: Known = facts.iter().filter(|p| roots.contains(p.split('.').next().unwrap_or_default())).cloned().collect();
-                entries.entry(next.to_owned()).and_modify(|prev| prev.retain(|p| kept.contains(p))).or_insert(kept);
+fn meet_bindings(map: &mut HashMap<String, IndexMap<Ty>>, target: &str, incoming: &IndexMap<Ty>) {
+    match map.get_mut(target) {
+        None => {
+            map.insert(target.to_owned(), incoming.clone());
+        }
+        Some(prior) => {
+            let keep: Vec<String> = prior
+                .iter()
+                .filter(|(k, t)| incoming.get(k).is_some_and(|other| types_equal(t, other)))
+                .map(|(k, _)| k.clone())
+                .collect();
+            let mut next = IndexMap::new();
+            for k in keep {
+                if let Some(t) = prior.get(&k) {
+                    next.insert(k, t.clone());
+                }
             }
-        };
-        let arms = match &nodes.get(name).unwrap().kind {
-            NodeKind::Guard { arms } => arms,
-            NodeKind::Leaf { target } => {
-                send(target, &entry);
+            *prior = next;
+        }
+    }
+}
+
+fn drop_updated_facts(facts: &Known, updates: &[Entry<Expr>]) -> Known {
+    if updates.is_empty() {
+        return facts.clone();
+    }
+    let prefixes: Vec<String> = updates.iter().map(|u| format!("store.{}", u.name)).collect();
+    facts
+        .iter()
+        .filter(|path| !prefixes.iter().any(|p| *path == p || path.starts_with(&format!("{p}."))))
+        .cloned()
+        .collect()
+}
+
+struct ProbeInfo {
+    bind: String,
+    returns: Ty,
+    error_bind: Option<String>,
+}
+
+fn compute_dataflow(
+    nodes: &IndexMap<&Node>,
+    start_name: &str,
+    sync_order: &[String],
+    immutable_roots: &Known,
+    has_store: bool,
+    probe_types: &HashMap<String, ProbeInfo>,
+    wait_event_types: &HashMap<String, HashMap<String, (Option<String>, Option<Ty>)>>,
+) -> (HashMap<String, Known>, HashMap<String, IndexMap<Ty>>) {
+    // 1. Burst-local bindings (single-pass DAG meet because all wait exits start fresh).
+    let mut local_bindings: HashMap<String, IndexMap<Ty>> = HashMap::new();
+    if nodes.contains_key(start_name) {
+        local_bindings.insert(start_name.to_owned(), IndexMap::new());
+    }
+    for (name, node) in nodes.iter() {
+        if !matches!(node.kind, NodeKind::Wait { .. }) {
+            continue;
+        }
+        let ev_map = wait_event_types.get(name);
+        for (edge, target, _) in branch_edges(node) {
+            let Some(next) = target.goto_name() else { continue };
+            if !nodes.contains_key(next) {
                 continue;
             }
-            NodeKind::Escalate { then, error, .. } => {
-                if let Some(t) = then {
-                    send(t, &entry);
+            let mut fresh = IndexMap::new();
+            if edge.starts_with("on event ") {
+                if let Some((Some(b), Some(t))) = ev_map.and_then(|m| m.get(&edge)) {
+                    fresh.insert(b.clone(), t.clone());
                 }
-                send(error, &entry);
+            }
+            meet_bindings(&mut local_bindings, next, &fresh);
+        }
+    }
+    for name in sync_order.iter().rev() {
+        let node = nodes.get(name).expect("node exists");
+        if matches!(node.kind, NodeKind::Wait { .. }) {
+            continue;
+        }
+        let Some(base) = local_bindings.get(name).cloned() else { continue };
+        for (edge, target, _) in branch_edges(node) {
+            let Some(next) = target.goto_name() else { continue };
+            if !nodes.contains_key(next) {
                 continue;
             }
-            NodeKind::Judge { error, uncertain, routing, .. } => {
-                for t in error.iter().chain(uncertain) {
-                    send(t, &entry);
-                }
-                match routing {
-                    Routing::Route { arms, .. } => arms,
-                    Routing::Match { branches, .. } => {
-                        for b in branches {
-                            send(&b.value, &entry);
-                        }
-                        continue;
+            let mut out = base.clone();
+            if matches!(node.kind, NodeKind::Probe { .. }) {
+                let info = &probe_types[name];
+                if edge == "then" {
+                    out.insert(info.bind.clone(), info.returns.clone());
+                } else if edge == "on error" {
+                    if let Some(eb) = &info.error_bind {
+                        out.insert(eb.clone(), probe_error_type());
                     }
                 }
             }
-        };
-        let mut remaining = entry;
-        for arm in arms {
-            if let Some(test) = &arm.test {
-                let (taken, next) = outcomes(test, &remaining);
-                send(&arm.target, &taken);
-                remaining = next;
-            } else {
-                send(&arm.target, &remaining);
+            meet_bindings(&mut local_bindings, next, &out);
+        }
+    }
+
+    // 2. Non-null facts (monotone decreasing fixed-point across full graph).
+    let mut entries: HashMap<String, Known> = HashMap::new();
+    if nodes.contains_key(start_name) {
+        entries.insert(start_name.to_owned(), Known::new());
+    }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for name in sync_order.iter().rev() {
+            let Some(entry) = entries.get(name).cloned() else { continue };
+            let node = nodes.get(name).expect("node exists");
+            let is_wait = matches!(node.kind, NodeKind::Wait { .. });
+            let mut send = |target: &Target, facts: &Known, changed: &mut bool| {
+                let Some(next) = target.goto_name() else { return };
+                if !nodes.contains_key(next) {
+                    return;
+                }
+                let target_locals = local_bindings.get(next);
+                let raw = drop_updated_facts(facts, target.goto_updates());
+                let kept: Known = raw
+                    .into_iter()
+                    .filter(|p| {
+                        let root = p.split('.').next().unwrap_or_default();
+                        if immutable_roots.contains(root) {
+                            return true;
+                        }
+                        if is_wait {
+                            return false;
+                        }
+                        if has_store && root == "store" {
+                            return true;
+                        }
+                        target_locals.is_some_and(|l| l.contains_key(root))
+                    })
+                    .collect();
+                match entries.get_mut(next) {
+                    None => {
+                        entries.insert(next.to_owned(), kept);
+                        *changed = true;
+                    }
+                    Some(prev) => {
+                        let before = prev.len();
+                        prev.retain(|p| kept.contains(p));
+                        if prev.len() != before {
+                            *changed = true;
+                        }
+                    }
+                }
+            };
+            let arms = match &node.kind {
+                NodeKind::Guard { arms } => Some(arms),
+                NodeKind::Judge { error, uncertain, routing, .. } => {
+                    for t in error.iter().chain(uncertain) {
+                        send(t, &entry, &mut changed);
+                    }
+                    match routing {
+                        Routing::Route { arms, .. } => Some(arms),
+                        Routing::Match { branches, .. } => {
+                            for b in branches {
+                                send(&b.value, &entry, &mut changed);
+                            }
+                            None
+                        }
+                    }
+                }
+                _ => {
+                    for (_, t, _) in branch_edges(node) {
+                        send(t, &entry, &mut changed);
+                    }
+                    None
+                }
+            };
+            if let Some(arms) = arms {
+                let mut remaining = entry;
+                for arm in arms {
+                    if let Some(test) = &arm.test {
+                        let (taken, next) = outcomes(test, &remaining);
+                        send(&arm.target, &taken, &mut changed);
+                        remaining = next;
+                    } else {
+                        send(&arm.target, &remaining, &mut changed);
+                    }
+                }
             }
         }
     }
-    entries
+    (entries, local_bindings)
 }
 
 fn property<'a, T>(entries: &'a [Entry<T>], name: &str) -> Option<&'a Entry<T>> {
@@ -300,6 +538,7 @@ impl<'p> Inspector<'p> {
         let reference = match kind {
             RateKind::Decisions => DEFAULT_OPENROUTER_MODEL,
             RateKind::Chat => DEFAULT_CHAT_MODEL,
+            RateKind::Probe => unreachable!("use set_probe_estimate"),
         };
         let name = requested.unwrap_or_else(|| reference.to_owned());
         let mut rate = find_rate(&self.pricing, &name, kind);
@@ -321,14 +560,55 @@ impl<'p> Inspector<'p> {
         self.estimates.insert(node.to_owned(), rate.expect("reference models are priced"));
     }
 
+    fn set_probe_estimate(&mut self, node: &str, source: &str, span: Span) {
+        let key = format!("probe:{source}");
+        if let Some(rate) = find_rate(&self.pricing, &key, RateKind::Probe) {
+            self.estimates.insert(node.to_owned(), rate);
+            return;
+        }
+        let capped = self.max_cost_usd.is_some() || self.policy.max_cost_usd.is_some();
+        if capped {
+            self.report("JY403", format!("Cost budget requires valid probe pricing for \"{key}\""), span);
+        }
+        self.estimates.insert(node.to_owned(), PricingRate::probe(0.0, 100.0));
+    }
+
     fn check_target_type(&mut self, target: &Target, scope: &Scope, output: &Ty, known: &Known) {
-        let TargetKind::Return(expr) = &target.kind else { return };
-        let ty = infer(expr, scope, &mut self.reporter, known);
-        if !is_subtype(&ty, output, true) {
-            if is_subtype(&strip_nulls(&ty), output, true) {
-                self.report("JY203", "Narrow or coalesce optional values before returning them", target.span);
-            } else {
-                self.report("JY204", "Return does not conform to output", target.span);
+        match &target.kind {
+            TargetKind::Goto { updates, .. } => {
+                if updates.is_empty() {
+                    return;
+                }
+                let Some(store_ty) = &scope.store else {
+                    self.report("JY201", "\"with\" requires a top-level store block", target.span);
+                    return;
+                };
+                let Type::Record(fields) = &**store_ty else { return };
+                unique_names(updates.iter().map(|u| (u.name.as_str(), u.span)), &mut self.reporter, "JY004");
+                for entry in updates {
+                    let Some(field) = fields.iter().find(|f| f.name == entry.name) else {
+                        self.report("JY201", format!("Unknown store field \"{}\"", entry.name), entry.span);
+                        continue;
+                    };
+                    let ty = infer(&entry.value, scope, &mut self.reporter, known);
+                    if !is_subtype(&ty, &field.ty, false) {
+                        if is_subtype(&strip_nulls(&ty), &field.ty, false) {
+                            self.report("JY203", "Narrow or coalesce optional values before updating store", entry.span);
+                        } else {
+                            self.report("JY202", format!("Store update for \"{}\" does not match its field type", entry.name), entry.span);
+                        }
+                    }
+                }
+            }
+            TargetKind::Return(expr) => {
+                let ty = infer(expr, scope, &mut self.reporter, known);
+                if !is_subtype(&ty, output, true) {
+                    if is_subtype(&strip_nulls(&ty), output, true) {
+                        self.report("JY203", "Narrow or coalesce optional values before returning them", target.span);
+                    } else {
+                        self.report("JY204", "Return does not conform to output", target.span);
+                    }
+                }
             }
         }
     }
@@ -413,13 +693,24 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
     let data_collection = if header_str(header, "data_collection") == Some("allow") { "allow" } else { "deny" };
     let max_state_tokens = header_num(header, "max_state_tokens").unwrap_or(2048.0);
     let max_calls = header_num(header, "max_calls");
+    let max_probes = header_num(header, "max_probes");
+    let max_resumes_header = header_num(header, "max_resumes");
 
     ins.positive(property(header, "max_state_tokens"), true);
     ins.positive(property(header, "max_calls"), true);
+    ins.positive(property(header, "max_probes"), true);
+    ins.positive(property(header, "max_resumes"), true);
     ins.positive(property(header, "max_scan_items"), true);
     const MAX_SAFE: f64 = 9_007_199_254_740_991.0;
-    if policy.max_scan_items.is_some_and(|n| n <= 0.0 || n > MAX_SAFE || n.fract() != 0.0) {
+    let bad_int = |n: f64| !n.is_finite() || n <= 0.0 || n > MAX_SAFE || n.fract() != 0.0;
+    if policy.max_scan_items.is_some_and(bad_int) {
         ins.report("JY008", "maxScanItems must be a positive safe integer", program.span);
+    }
+    if policy.max_probes.is_some_and(bad_int) {
+        ins.report("JY008", "maxProbes must be a positive safe integer", program.span);
+    }
+    if policy.max_resumes.is_some_and(bad_int) {
+        ins.report("JY008", "maxResumes must be a positive safe integer", program.span);
     }
     let max_scan_items = header_num(header, "max_scan_items").unwrap_or(f64::INFINITY).min(policy.max_scan_items.unwrap_or(f64::INFINITY));
     ins.positive(property(header, "max_cost_usd"), false);
@@ -430,10 +721,12 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
 
     // JavaScript `Map` semantics: first position, last value.
     let mut node_map: IndexMap<&Node> = IndexMap::new();
-    let mut edges: IndexMap<Vec<Named>> = IndexMap::new();
+    let mut full_edges: IndexMap<Vec<Named>> = IndexMap::new();
+    let mut sync_edges: IndexMap<Vec<Named>> = IndexMap::new();
     for node in &program.nodes {
         node_map.insert(node.name.clone(), node);
-        edges.insert(node.name.clone(), goto_targets(node));
+        full_edges.insert(node.name.clone(), goto_targets(node, false));
+        sync_edges.insert(node.name.clone(), goto_targets(node, true));
     }
     let start = &program.start;
     let check_target = |ins: &mut Inspector, target: &Named| {
@@ -442,13 +735,30 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         }
     };
     check_target(&mut ins, start);
-    for targets in edges.values() {
+    for targets in full_edges.values() {
         for target in targets {
             check_target(&mut ins, target);
         }
     }
 
-    // Visit reachable nodes first, then inspect dead components too for cycles.
+    // Reachability over the full graph (including wait wakeup targets).
+    let mut reachable: HashSet<String> = HashSet::new();
+    fn mark_reachable(edges: &IndexMap<Vec<Named>>, name: &str, seen: &mut HashSet<String>) {
+        if !edges.contains_key(name) || !seen.insert(name.to_owned()) {
+            return;
+        }
+        for target in edges.get(name).expect("node exists") {
+            mark_reachable(edges, &target.name, seen);
+        }
+    }
+    mark_reachable(&full_edges, &start.name, &mut reachable);
+    for node in &program.nodes {
+        if !reachable.contains(&node.name) {
+            ins.report("JY102", format!("Unreachable node \"{}\"", node.name), node.span);
+        }
+    }
+
+    // Synchronous cycle check (JY101) and reverse-postorder over non-repeating edges.
     #[derive(PartialEq)]
     enum Color {
         Active,
@@ -481,11 +791,11 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         walk.colors.insert(name.to_owned(), Color::Done);
         walk.order.push(name.to_owned());
     }
-    let mut walk = Walk { edges: &edges, colors: HashMap::new(), order: Vec::new(), stack: Vec::new() };
+    let mut walk = Walk { edges: &sync_edges, colors: HashMap::new(), order: Vec::new(), stack: Vec::new() };
     dfs(&mut walk, &mut ins.reporter, &start.name, start.span);
     for node in &program.nodes {
-        if !walk.colors.contains_key(&node.name) {
-            ins.report("JY102", format!("Unreachable node \"{}\"", node.name), node.span);
+        if reachable.contains(&node.name) {
+            dfs(&mut walk, &mut ins.reporter, &node.name, node.span);
         }
     }
     for node in &program.nodes {
@@ -493,17 +803,60 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
     }
     let order = walk.order;
 
+    // Detect waits that sit on a cycle through their own repeating wakeup edges.
+    let mut cyclic_waits: HashSet<String> = HashSet::new();
+    for node in &program.nodes {
+        if !matches!(node.kind, NodeKind::Wait { .. }) {
+            continue;
+        }
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut queue: Vec<String> = branch_edges(node)
+            .into_iter()
+            .filter(|(_, _, repeating)| *repeating)
+            .filter_map(|(_, t, _)| t.goto_name().filter(|n| node_map.contains_key(n)).map(str::to_owned))
+            .collect();
+        while let Some(cur) = queue.pop() {
+            if cur == node.name {
+                cyclic_waits.insert(node.name.clone());
+                break;
+            }
+            if !seen.insert(cur.clone()) {
+                continue;
+            }
+            for next in full_edges.get(&cur).into_iter().flatten() {
+                if node_map.contains_key(&next.name) {
+                    queue.push(next.name.clone());
+                }
+            }
+        }
+    }
+
     let mut resolver = Resolver::new(&program.types, &mut ins.reporter);
     let input = resolver.record(&program.input, &mut ins.reporter);
     let output = resolver.resolve(&program.output, &mut ins.reporter);
     if contains_media(&output) {
         ins.report("JY204", "Output cannot contain media types", program.output.span);
     }
+    let store = program.store.as_ref().map(|fields| {
+        let ty = resolver.record(fields, &mut ins.reporter);
+        if contains_media(&ty) {
+            ins.report("JY204", "Store cannot contain media types", program.span);
+        }
+        for field in fields {
+            if field.default.is_none() {
+                ins.report("JY204", format!("Store field \"{}\" requires a default", field.name), field.span);
+            }
+        }
+        ty
+    });
 
-    let base = Scope { input: input.clone(), answer: None, questions: None, bindings: None, row: None };
+    let base = Scope { input: input.clone(), store: None, answer: None, questions: None, bindings: None, locals: None, row: None };
     let mut bindings = IndexMap::new();
     unique_names(program.bindings.iter().map(|b| (b.name.as_str(), b.span)), &mut ins.reporter, "JY004");
     for binding in &program.bindings {
+        if store.is_some() && binding.name == "store" {
+            ins.report("JY201", "Binding shadows store", binding.span);
+        }
         if let ExprKind::Scan { variable, .. } = &binding.value.kind {
             if binding.name == variable.name {
                 ins.report("JY201", "Row variable shadows its binding", variable.span);
@@ -511,25 +864,216 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         }
         bindings.insert(&binding.name, infer(&binding.value, &base, &mut ins.reporter, &Known::new()));
     }
-    let input_scope = Scope { bindings: Some(&bindings), ..base };
+
+    let has_store = store.is_some();
+    let check_bind = |ins: &mut Inspector, name: &str, span: Span, label: &str| {
+        if is_reserved(name) {
+            ins.report("JY006", format!("Reserved {label} \"{name}\""), span);
+        }
+        if bindings.contains_key(name) || (has_store && name == "store") {
+            ins.report("JY201", format!("{label} \"{name}\" shadows an existing name"), span);
+        }
+    };
+
+    let mut probe_types: HashMap<String, ProbeInfo> = HashMap::new();
+    let mut wait_event_types: HashMap<String, HashMap<String, (Option<String>, Option<Ty>)>> = HashMap::new();
+    for node in &program.nodes {
+        match &node.kind {
+            NodeKind::Probe { returns, bind, error_bind, .. } => {
+                let ret_ty = resolver.resolve(returns, &mut ins.reporter);
+                if contains_media(&ret_ty) {
+                    ins.report("JY204", "Probe returns cannot contain media types", returns.span);
+                }
+                let (bname, bspan) = match bind {
+                    Some(b) => (b.name.clone(), b.span),
+                    None => (node.name.clone(), node.span),
+                };
+                check_bind(&mut ins, &bname, bspan, "probe binding");
+                if let Some(eb) = error_bind {
+                    check_bind(&mut ins, &eb.name, eb.span, "error binding");
+                }
+                probe_types.insert(
+                    node.name.clone(),
+                    ProbeInfo { bind: bname, returns: ret_ty, error_bind: error_bind.as_ref().map(|b| b.name.clone()) },
+                );
+            }
+            NodeKind::Wait { events, .. } => {
+                let mut ev_map = HashMap::new();
+                let mut seen_events = HashSet::new();
+                for ev in events {
+                    if !seen_events.insert(ev.name.clone()) {
+                        ins.report("JY009", format!("Duplicate event \"{}\"", ev.name), ev.span);
+                    }
+                    let ty = ev.ty.as_ref().map(|t| {
+                        let resolved = resolver.resolve(t, &mut ins.reporter);
+                        if contains_media(&resolved) {
+                            ins.report("JY204", "Wait event payload cannot contain media types", t.span);
+                        }
+                        resolved
+                    });
+                    if let Some(b) = &ev.bind {
+                        check_bind(&mut ins, &b.name, b.span, "event binding");
+                    }
+                    ev_map.insert(format!("on event {}", quote(&ev.name)), (ev.bind.as_ref().map(|b| b.name.clone()), ty));
+                }
+                wait_event_types.insert(node.name.clone(), ev_map);
+            }
+            _ => {}
+        }
+    }
+
+    let base_scope = Scope { bindings: Some(&bindings), store: store.clone(), ..base };
     let mut roots = Known::from(["input".to_owned()]);
     roots.extend(bindings.keys().cloned());
-    let entries = entry_facts(&node_map, &order, &roots);
+    let (entries, local_bindings) = compute_dataflow(&node_map, &start.name, &order, &roots, has_store, &probe_types, &wait_event_types);
     let mut compiled: Vec<(String, CompiledNode)> = Vec::new();
     for node in &program.nodes {
         let entry = entries.get(&node.name).cloned().unwrap_or_default();
+        let locals = local_bindings.get(&node.name);
+        let node_scope = Scope {
+            locals: locals.filter(|m| !m.is_empty()),
+            ..base_scope.clone()
+        };
         if is_reserved(&node.name) {
             ins.report("JY006", format!("Reserved node name \"{}\"", node.name), node.span);
         }
         match &node.kind {
             NodeKind::Leaf { target } => {
-                ins.check_target_type(target, &input_scope, &output, &entry);
+                ins.check_target_type(target, &node_scope, &output, &entry);
                 compiled.push((node.name.clone(), CompiledNode::Leaf { target: target.clone() }));
                 continue;
             }
             NodeKind::Guard { arms } => {
-                ins.check_arms(arms, &input_scope, &output, &entry);
+                ins.check_arms(arms, &node_scope, &output, &entry);
                 compiled.push((node.name.clone(), CompiledNode::Guard { arms: arms.clone() }));
+                continue;
+            }
+            NodeKind::Probe { source, params, error, then, .. } => {
+                ins.set_probe_estimate(&node.name, &source.value, source.span);
+                unique_names(params.iter().map(|e| (e.name.as_str(), e.span)), &mut ins.reporter, "JY009");
+                for item in params {
+                    let pt = infer(&item.value, &node_scope, &mut ins.reporter, &entry);
+                    if contains_media(&pt) {
+                        ins.report("JY204", "Probe params cannot contain media types", item.span);
+                    }
+                }
+                let info = &probe_types[&node.name];
+                let mut then_locals = locals.cloned().unwrap_or_default();
+                then_locals.insert(info.bind.clone(), info.returns.clone());
+                let then_scope = Scope { locals: Some(&then_locals), ..base_scope.clone() };
+                ins.check_target_type(then, &then_scope, &output, &entry);
+                let mut err_locals = locals.cloned().unwrap_or_default();
+                if let Some(eb) = &info.error_bind {
+                    err_locals.insert(eb.clone(), probe_error_type());
+                }
+                let err_scope = Scope { locals: (!err_locals.is_empty()).then_some(&err_locals), ..base_scope.clone() };
+                ins.check_target_type(error, &err_scope, &output, &entry);
+                let schema = if ins.reporter.has_errors() {
+                    object(Vec::<(String, Value)>::new())
+                } else {
+                    emit_schema(&info.returns).ok_or(Failure::Internal)?
+                };
+                compiled.push((
+                    node.name.clone(),
+                    CompiledNode::Probe {
+                        source: source.value.clone(),
+                        params: params.clone(),
+                        returns: info.returns.clone(),
+                        schema,
+                        bind: info.bind.clone(),
+                        error_bind: info.error_bind.clone(),
+                        error: error.clone(),
+                        then: then.clone(),
+                    },
+                ));
+                continue;
+            }
+            NodeKind::Wait { after_seconds, deadline, timer, events, on_deadline, limit, cancel } => {
+                if let Some(a) = after_seconds {
+                    let t = infer(&a.value, &node_scope, &mut ins.reporter, &entry);
+                    if !is_subtype(&t, &number(), false) {
+                        let optional = is_subtype(&strip_nulls(&t), &number(), false);
+                        ins.report(if optional { "JY203" } else { "JY202" }, "after_seconds requires a non-null number", a.span);
+                    } else if let ExprKind::Literal(Scalar::Num(n)) = a.value.kind {
+                        if !n.is_finite() || n <= 0.0 {
+                            ins.report("JY008", "after_seconds must be a positive finite number", a.span);
+                        }
+                    }
+                }
+                if let Some(d) = deadline {
+                    let t = infer(&d.value, &node_scope, &mut ins.reporter, &entry);
+                    if !is_subtype(&t, &string(), false) {
+                        let optional = is_subtype(&strip_nulls(&t), &string(), false);
+                        ins.report(if optional { "JY203" } else { "JY202" }, "deadline requires a non-null string", d.span);
+                    }
+                }
+                if after_seconds.is_some() != timer.is_some() {
+                    ins.report("JY108", "after_seconds and on timer must be declared together", node.span);
+                }
+                if deadline.is_some() != on_deadline.is_some() {
+                    ins.report("JY108", "deadline and on deadline must be declared together", node.span);
+                }
+                if timer.is_none() && events.is_empty() {
+                    ins.report("JY108", "wait requires on timer or at least one on event", node.span);
+                }
+                let cyclic = cyclic_waits.contains(&node.name);
+                if cyclic && limit.is_none() {
+                    ins.report("JY108", format!("Cyclic wait \"{}\" requires on limit", node.name), node.span);
+                }
+                let post_facts: Known = entry
+                    .iter()
+                    .filter(|p| {
+                        let root = p.split('.').next().unwrap_or_default();
+                        root == "input" || bindings.contains_key(root)
+                    })
+                    .cloned()
+                    .collect();
+                if let Some(t) = timer {
+                    ins.check_target_type(&t.target, &base_scope, &output, &post_facts);
+                }
+                if let Some(d) = on_deadline {
+                    ins.check_target_type(&d.target, &base_scope, &output, &post_facts);
+                }
+                if let Some(l) = limit {
+                    ins.check_target_type(&l.target, &base_scope, &output, &post_facts);
+                }
+                ins.check_target_type(&cancel.target, &base_scope, &output, &post_facts);
+                let ev_map = &wait_event_types[&node.name];
+                let mut compiled_events = Vec::new();
+                for ev in events {
+                    let key = format!("on event {}", quote(&ev.name));
+                    let (bind, payload_type) = ev_map.get(&key).cloned().unwrap_or((None, None));
+                    let mut ev_locals = IndexMap::new();
+                    if let (Some(b), Some(t)) = (&bind, &payload_type) {
+                        ev_locals.insert(b.clone(), t.clone());
+                    }
+                    let ev_scope = Scope { locals: (!ev_locals.is_empty()).then_some(&ev_locals), ..base_scope.clone() };
+                    ins.check_target_type(&ev.target, &ev_scope, &output, &post_facts);
+                    let schema = match &payload_type {
+                        Some(t) if !ins.reporter.has_errors() => Some(emit_schema(t).ok_or(Failure::Internal)?),
+                        _ => None,
+                    };
+                    compiled_events.push(CompiledWaitEvent {
+                        name: ev.name.clone(),
+                        bind,
+                        payload_type,
+                        schema,
+                        target: ev.target.clone(),
+                    });
+                }
+                compiled.push((
+                    node.name.clone(),
+                    CompiledNode::Wait {
+                        after_seconds: after_seconds.as_ref().map(|e| e.value.clone()),
+                        deadline: deadline.as_ref().map(|e| e.value.clone()),
+                        timer: timer.as_ref().map(|t| t.target.clone()),
+                        events: compiled_events,
+                        on_deadline: on_deadline.as_ref().map(|d| d.target.clone()),
+                        limit: limit.as_ref().map(|l| l.target.clone()),
+                        cancel: cancel.target.clone(),
+                        cyclic,
+                    },
+                ));
                 continue;
             }
             _ => {}
@@ -542,8 +1086,8 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         let state_types: Vec<StateShape> = state
             .iter()
             .map(|item| {
-                let ty = infer(&item.value, &input_scope, &mut ins.reporter, &entry);
-                state_shape(&item.value, ty, &input_scope, &entry)
+                let ty = infer(&item.value, &node_scope, &mut ins.reporter, &entry);
+                state_shape(&item.value, ty, &node_scope, &entry)
             })
             .collect();
 
@@ -578,10 +1122,10 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
                 span: node.span,
             });
             if node_has_then(node) || returns.is_none() {
-                let scope = Scope { answer: Some(answer.clone()), ..input_scope.clone() };
+                let scope = Scope { answer: Some(answer.clone()), ..node_scope.clone() };
                 ins.check_target_type(&then, &scope, &output, &entry);
             }
-            ins.check_target_type(error, &input_scope, &output, &entry);
+            ins.check_target_type(error, &node_scope, &output, &entry);
             let schema = if ins.reporter.has_errors() {
                 object(Vec::<(String, Value)>::new())
             } else {
@@ -634,7 +1178,10 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         }
 
         for q in questions {
-            if bindings.contains_key(&q.name) {
+            if bindings.contains_key(&q.name)
+                || locals.is_some_and(|l| l.contains_key(&q.name))
+                || (has_store && q.name == "store")
+            {
                 ins.report("JY201", "Question shadows a binding", q.span);
             }
             if is_reserved(&q.name) {
@@ -738,12 +1285,12 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
             });
         }
 
-        let scope = Scope { questions: Some(&q_types), ..input_scope.clone() };
+        let scope = Scope { questions: Some(&q_types), ..node_scope.clone() };
         if let Some(error) = error {
-            ins.check_target_type(error, &input_scope, &output, &entry);
+            ins.check_target_type(error, &node_scope, &output, &entry);
         }
         if let Some(uncertain) = uncertain {
-            ins.check_target_type(uncertain, &input_scope, &output, &entry);
+            ins.check_target_type(uncertain, &node_scope, &output, &entry);
         }
         match routing {
             Routing::Route { arms, .. } => ins.check_arms(arms, &scope, &output, &entry),
@@ -788,6 +1335,12 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
             },
         ));
     }
+
+    let resume_cap = max_resumes_header.unwrap_or(f64::INFINITY).min(policy.max_resumes.unwrap_or(f64::INFINITY));
+    if !cyclic_waits.is_empty() && !resume_cap.is_finite() {
+        ins.report("JY407", "Cyclic wait requires max_resumes or maxResumes", program.span);
+    }
+
     if ins.reporter.has_errors() {
         return Ok((ins.reporter.diagnostics, None));
     }
@@ -795,6 +1348,10 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
     for (name, node) in compiled {
         nodes.insert(name, node);
     }
+    let has_probes = program.nodes.iter().any(|n| matches!(n.kind, NodeKind::Probe { .. }));
+    let wait_nodes: Vec<&Node> = program.nodes.iter().filter(|n| matches!(n.kind, NodeKind::Wait { .. })).collect();
+    let has_waits = !wait_nodes.is_empty();
+
     let mut scan_paths = Vec::new();
     let mut scans = |expr: &Expr| {
         let mut sites = 0.0;
@@ -813,7 +1370,9 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
     for b in &program.bindings {
         scans(&b.value);
     }
-    let mut best: HashMap<String, [f64; 6]> = HashMap::new();
+
+    // Per-node local cost vector: [judge, escalate, probe, totalModelCalls, costUsd, latencyMs, resumes, scanSites]
+    let mut local_cost: HashMap<String, [f64; 8]> = HashMap::new();
     for name in &order {
         let node = nodes.get(name).expect("compiled node");
         let raw = node_map.get(name).expect("parsed node");
@@ -823,43 +1382,153 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
                 sites += scans(&item.value);
             }
         }
+        if let NodeKind::Probe { params, .. } = &raw.kind {
+            for item in params {
+                sites += scans(&item.value);
+            }
+        }
+        if let NodeKind::Wait { after_seconds, deadline, .. } = &raw.kind {
+            if let Some(a) = after_seconds {
+                sites += scans(&a.value);
+            }
+            if let Some(d) = deadline {
+                sites += scans(&d.value);
+            }
+        }
         if let NodeKind::Guard { arms } | NodeKind::Judge { routing: Routing::Route { arms, .. }, .. } = &raw.kind {
             for test in arms.iter().filter_map(|a| a.test.as_ref()) {
                 sites += scans(test);
             }
         }
-        for target in branch_targets(raw) {
-            if let TargetKind::Return(expr) = &target.kind {
-                sites += scans(expr);
+        for (_, target, _) in branch_edges(raw) {
+            match &target.kind {
+                TargetKind::Return(expr) => sites += scans(expr),
+                TargetKind::Goto { updates, .. } => {
+                    for u in updates {
+                        sites += scans(&u.value);
+                    }
+                }
             }
         }
-        let [judges, escalations, calls, cost, latency] = node_bound(node, max_state_tokens, ins.estimates.get(name));
-        let bound = [judges, escalations, calls, cost, latency, sites];
-        let mut children = [0.0f64; 6];
-        for next in edges.get(name).expect("edges") {
-            for (i, value) in best[&next.name].iter().enumerate() {
-                children[i] = children[i].max(*value);
-            }
-        }
-        let mut total = [0.0; 6];
-        for i in 0..6 {
-            total[i] = bound[i] + children[i];
-        }
-        best.insert(name.clone(), total);
+        let [judges, escalations, probes, calls, cost, latency, resumes] = node_bound(node, max_state_tokens, ins.estimates.get(name));
+        local_cost.insert(name.clone(), [judges, escalations, probes, calls, cost, latency, resumes, sites]);
     }
 
-    let [max_judge_calls, max_escalate_calls, max_total_calls, worst_case_cost_usd, worst_case_latency_ms, sites] = best[&start.name];
+    let max_layer = if !cyclic_waits.is_empty() { resume_cap as u64 } else { wait_nodes.len() as u64 };
+    let totals: [f64; 8] = if max_layer <= 1024 {
+        let mut prev: HashMap<String, [f64; 8]> = HashMap::new();
+        for r in 0..=max_layer {
+            let mut cur: HashMap<String, [f64; 8]> = HashMap::new();
+            for name in &order {
+                let raw = node_map.get(name).expect("parsed node");
+                let base = local_cost[name];
+                let mut children = [0.0f64; 8];
+                for (_, target, repeating) in branch_edges(raw) {
+                    let Some(next) = target.goto_name() else {
+                        if repeating && r > 0 {
+                            children[6] = children[6].max(1.0);
+                        }
+                        continue;
+                    };
+                    if repeating {
+                        if r == 0 {
+                            continue;
+                        }
+                        let child = prev[next];
+                        for i in 0..8 {
+                            let adj = if i == 6 { child[i] + 1.0 } else { child[i] };
+                            children[i] = children[i].max(adj);
+                        }
+                    } else {
+                        let child = cur[next];
+                        for i in 0..8 {
+                            children[i] = children[i].max(child[i]);
+                        }
+                    }
+                }
+                let mut total = [0.0; 8];
+                for i in 0..8 {
+                    total[i] = base[i] + children[i];
+                }
+                cur.insert(name.clone(), total);
+            }
+            prev = cur;
+        }
+        prev[&start.name]
+    } else {
+        let mut burst: HashMap<String, [f64; 8]> = HashMap::new();
+        for name in &order {
+            let raw = node_map.get(name).expect("parsed node");
+            let base = local_cost[name];
+            let mut children = [0.0f64; 8];
+            for (_, target, repeating) in branch_edges(raw) {
+                if repeating {
+                    continue;
+                }
+                if let Some(next) = target.goto_name() {
+                    let child = burst[next];
+                    for i in 0..8 {
+                        children[i] = children[i].max(child[i]);
+                    }
+                }
+            }
+            let mut total = [0.0; 8];
+            for i in 0..8 {
+                total[i] = base[i] + children[i];
+            }
+            burst.insert(name.clone(), total);
+        }
+        let mut max_wake = [0.0f64; 8];
+        for node in &wait_nodes {
+            for (_, target, repeating) in branch_edges(node) {
+                if repeating {
+                    if let Some(next) = target.goto_name() {
+                        let child = burst[next];
+                        for i in 0..8 {
+                            max_wake[i] = max_wake[i].max(child[i]);
+                        }
+                    }
+                }
+            }
+        }
+        let initial = burst[&start.name];
+        let mut out = [0.0; 8];
+        let r_f = max_layer as f64;
+        for i in 0..8 {
+            out[i] = if i == 6 { r_f } else { initial[i] + r_f * max_wake[i] };
+        }
+        out
+    };
+
+    let [max_judge_calls, max_escalate_calls, max_probe_calls, max_total_calls, worst_case_cost_usd, worst_case_latency_ms, max_resumes, sites] = totals;
     let visits = (sites + program.bindings.len() as f64) * max_scan_items;
     if !scan_paths.is_empty() && visits > MAX_SAFE {
         ins.report("JY405", "Scans require max_scan_items or maxScanItems with a safe total visit bound", program.span);
     }
     let call_cap = max_calls.unwrap_or(f64::INFINITY).min(policy.max_calls.unwrap_or(f64::INFINITY));
+    let probe_cap = max_probes.unwrap_or(f64::INFINITY).min(policy.max_probes.unwrap_or(f64::INFINITY));
     let cost_cap = ins.max_cost_usd.unwrap_or(f64::INFINITY).min(policy.max_cost_usd.unwrap_or(f64::INFINITY));
     if max_total_calls > call_cap {
         let span = property(header, "max_calls").map_or(program.span, |e| e.span);
         ins.report(
             "JY401",
             format!("Worst path needs {} calls, budget is {}", number_to_string(max_total_calls), number_to_string(call_cap)),
+            span,
+        );
+    }
+    if max_probe_calls > probe_cap {
+        let span = property(header, "max_probes").map_or(program.span, |e| e.span);
+        ins.report(
+            "JY406",
+            format!("Worst path needs {} probes, budget is {}", number_to_string(max_probe_calls), number_to_string(probe_cap)),
+            span,
+        );
+    }
+    if max_resumes > resume_cap {
+        let span = property(header, "max_resumes").map_or(program.span, |e| e.span);
+        ins.report(
+            "JY407",
+            format!("Worst path needs {} resumes, budget is {}", number_to_string(max_resumes), number_to_string(resume_cap)),
             span,
         );
     }
@@ -878,6 +1547,8 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
 
     let static_analysis = StaticAnalysis {
         max_predicate_visits: (!scan_paths.is_empty()).then_some(visits),
+        max_probe_calls: has_probes.then_some(max_probe_calls),
+        max_resumes: has_waits.then_some(max_resumes),
         max_judge_calls,
         max_escalate_calls,
         max_total_calls,
@@ -900,8 +1571,10 @@ fn inspect(program: &Program, policy: &CompilePolicy) -> Result<(Vec<Diagnostic>
         bindings: program.bindings.clone(),
         scan_paths,
         max_scan_items,
+        max_resumes: (has_waits && resume_cap.is_finite()).then_some(resume_cap as u64),
         nodes,
         input,
+        store,
         output,
         data_collection: data_collection.to_owned(),
         max_state_tokens,
@@ -914,20 +1587,101 @@ fn node_has_then(node: &Node) -> bool {
     matches!(&node.kind, NodeKind::Escalate { then: Some(_), .. })
 }
 
-fn node_bound(node: &CompiledNode, max_state_tokens: f64, rate: Option<&PricingRate>) -> [f64; 5] {
+fn node_bound(node: &CompiledNode, max_state_tokens: f64, rate: Option<&PricingRate>) -> [f64; 7] {
     match node {
-        CompiledNode::Guard { .. } | CompiledNode::Leaf { .. } => [0.0, 0.0, 0.0, 0.0, 1.0],
+        CompiledNode::Guard { .. } | CompiledNode::Leaf { .. } => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+        CompiledNode::Wait { .. } => [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        CompiledNode::Probe { .. } => {
+            let rate = rate.expect("probe estimate");
+            [0.0, 0.0, 1.0, 0.0, rate.per_call_usd, rate.p95_ms, 0.0]
+        }
         CompiledNode::Escalate { ask, schema, max_output_tokens, .. } => {
             let rate = rate.expect("estimate");
             let input = max_state_tokens + token_estimate(&format!("{ask}{}", stringify(schema)));
-            [0.0, 1.0, 1.0, (input * rate.input_per_m + max_output_tokens * rate.output_per_m) / 1e6, rate.p95_ms]
+            [0.0, 1.0, 0.0, 1.0, (input * rate.input_per_m + max_output_tokens * rate.output_per_m) / 1e6, rate.p95_ms, 0.0]
         }
         CompiledNode::Judge { questions, .. } => {
             let rate = rate.expect("estimate");
             let specs = object(questions.iter().map(|q| (q.name.clone(), q.spec.to_json())));
-            [1.0, 0.0, 1.0, (max_state_tokens + token_estimate(&stringify(&specs))) * rate.input_per_m / 1e6, rate.p95_ms]
+            [1.0, 0.0, 0.0, 1.0, (max_state_tokens + token_estimate(&stringify(&specs))) * rate.input_per_m / 1e6, rate.p95_ms, 0.0]
         }
     }
+}
+
+fn is_compatible_record(base_ty: &Ty, candidate_ty: &Ty) -> bool {
+    let (Type::Record(base_fields), Type::Record(cand_fields)) = (&**base_ty, &**candidate_ty) else {
+        return is_subtype(base_ty, candidate_ty, false);
+    };
+    let can_omit = |f: &ResolvedField| f.default.is_some() || has_null(&f.ty);
+    cand_fields.iter().all(|field| {
+        match base_fields.iter().find(|b| b.name == field.name) {
+            None => can_omit(field),
+            Some(base) => is_subtype(&base.ty, &field.ty, false) && (!can_omit(base) || can_omit(field)),
+        }
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResumeCompatibility {
+    pub ok: bool,
+    pub reasons: Vec<String>,
+}
+
+impl ResumeCompatibility {
+    pub fn to_json(&self) -> Value {
+        object([
+            ("ok", Value::from(self.ok)),
+            ("reasons", self.reasons.iter().map(|r| Value::from(r.clone())).collect()),
+        ])
+    }
+}
+
+/// Whether `new_flow` can safely resume durable checkpoints suspended by `old_flow`.
+pub fn is_resume_compatible(old_flow: &CompiledFlow, new_flow: &CompiledFlow) -> ResumeCompatibility {
+    let mut reasons = Vec::new();
+    if old_flow.name != new_flow.name {
+        reasons.push(format!("Flow name changed from \"{}\" to \"{}\"", old_flow.name, new_flow.name));
+    }
+    if !is_compatible_record(&old_flow.input, &new_flow.input) {
+        reasons.push("Input schema is not backwards-compatible".into());
+    }
+    let empty_record = Arc::new(Type::Record(Vec::new()));
+    let old_store = old_flow.store.as_ref().unwrap_or(&empty_record);
+    let new_store = new_flow.store.as_ref().unwrap_or(&empty_record);
+    if !is_compatible_record(old_store, new_store) {
+        reasons.push("Store schema is not backwards-compatible".into());
+    }
+    if !is_subtype(&new_flow.output, &old_flow.output, false) {
+        reasons.push("Output schema is not a subtype of the prior flow's output".into());
+    }
+    for (name, node) in old_flow.nodes.iter() {
+        let CompiledNode::Wait { timer, on_deadline, events, .. } = node else { continue };
+        let Some(CompiledNode::Wait { timer: n_timer, on_deadline: n_deadline, events: n_events, .. }) = new_flow.nodes.get(name) else {
+            reasons.push(format!("Wait node \"{name}\" was removed or changed kind"));
+            continue;
+        };
+        if timer.is_some() && n_timer.is_none() {
+            reasons.push(format!("Wait node \"{name}\" removed on timer"));
+        }
+        if on_deadline.is_some() && n_deadline.is_none() {
+            reasons.push(format!("Wait node \"{name}\" removed on deadline"));
+        }
+        for ev in events {
+            let Some(next_ev) = n_events.iter().find(|candidate| candidate.name == ev.name) else {
+                reasons.push(format!("Wait node \"{name}\" removed event \"{}\"", ev.name));
+                continue;
+            };
+            match (&ev.payload_type, &next_ev.payload_type) {
+                (Some(_), None) => {}
+                (None, Some(_)) => reasons.push(format!("Wait node \"{name}\" event \"{}\" now requires a payload", ev.name)),
+                (Some(old_t), Some(new_t)) if !is_subtype(old_t, new_t, false) => {
+                    reasons.push(format!("Wait node \"{name}\" event \"{}\" payload type is not backwards-compatible", ev.name));
+                }
+                _ => {}
+            }
+        }
+    }
+    ResumeCompatibility { ok: reasons.is_empty(), reasons }
 }
 
 /// Result of [`check_flow`].

@@ -22,12 +22,34 @@ function evaluate(fixture, c) {
   const options = { ...fixture.options, ...c.options };
   let { session, step } = jevy.startSession(fixture.source, c.input, options);
   const media = {};
-  while (step.status.startsWith("need_")) {
-    const { nodeId, media: refs } = step.request;
-    if (refs) media[nodeId] = refs;
-    ({ session, step } = jevy.stepSession(session, c.responses[nodeId]));
+  const counts = {};
+  const resumes = [...(c.resumes ?? [])];
+  const nextReply = nodeId => {
+    const entry = c.responses[nodeId];
+    if (Array.isArray(entry)) {
+      const idx = counts[nodeId] ?? 0;
+      counts[nodeId] = idx + 1;
+      return entry[Math.min(idx, entry.length - 1)];
+    }
+    return entry;
+  };
+  for (;;) {
+    while (step.status.startsWith("need_")) {
+      const { nodeId, media: refs } = step.request;
+      if (refs) media[nodeId] = refs;
+      ({ session, step } = jevy.stepSession(session, nextReply(nodeId)));
+    }
+    if (step.status === "suspended" && resumes.length) {
+      ({ session, step } = jevy.resumeSession(fixture.source, step.checkpoint, resumes.shift(), options));
+      continue;
+    }
+    break;
   }
   assert.deepEqual(media, c.requestMedia ?? {}, c.name);
+  if (step.status === "suspended") {
+    const { flowHash: _fh, ...cp } = step.checkpoint;
+    return { status: "suspended", checkpoint: cp, trace: step.trace };
+  }
   return step.status === "done" ? { output: step.output, trace: step.trace } : { error: step.error };
 }
 

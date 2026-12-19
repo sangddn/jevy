@@ -27,7 +27,10 @@ export type Expr = Located & (
   | { kind: "binary"; op: string; left: Expr; right: Expr }
 );
 
-export type Target = Located & ({ kind: "goto"; name: string } | { kind: "return"; expr: Expr });
+export type Target = Located & (
+  | { kind: "goto"; name: string; updates?: Entry<Expr>[] }
+  | { kind: "return"; expr: Expr }
+);
 export type Arm = Located & { test?: Expr; target: Target };
 export type State = Entry<Expr>[];
 export type Question = Named & {
@@ -39,6 +42,12 @@ export type Question = Named & {
   | { kind: "bool"; yes?: Entry<string>; no?: Entry<string> }
 );
 export type Routing = { kind: "route"; arms: Arm[]; uncertainAfter?: number } | { kind: "match"; question: Named; branches: Entry<Target>[] };
+export type WaitEvent = Located & {
+  name: string;
+  bind?: Named;
+  type?: TypeExpr;
+  target: Target;
+};
 export type RawNode = Named & (
   | { kind: "guard"; arms: Arm[] }
   | { kind: "leaf"; target: Target }
@@ -46,12 +55,19 @@ export type RawNode = Named & (
       uncertain?: Target; error?: Target; routing: Routing }
   | { kind: "escalate"; model?: Entry<string>; state: State; ask: Entry<string>; returns?: TypeExpr;
       maxOutputTokens?: Entry<number>; then?: Target; error: Target }
+  | { kind: "probe"; source: Entry<string>; params: State; returns: TypeExpr; bind?: Named;
+      errorBind?: Named; error: Target; then: Target }
+  | { kind: "wait"; afterSeconds?: Entry<Expr>; deadline?: Entry<Expr>;
+      timer?: Located & { target: Target }; events: WaitEvent[];
+      onDeadline?: Located & { target: Target }; limit?: Located & { target: Target };
+      cancel: Located & { target: Target } }
 );
 export type Program = Named & {
   version: string;
   header: Entry<string | number>[];
   types: Entry<TypeExpr>[];
   input: Field[];
+  store?: Field[];
   /** A record block (`output { ... }`) parses as a record type expression. */
   output: TypeExpr;
   bindings?: Entry<Expr>[];

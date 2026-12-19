@@ -3,8 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import process from "node:process";
 import {
   JEVY_META, checkFlow, compileFlow, formatDiagnostic, formatTrace, geminiAdapter,
-  mockAdapter, openAIAdapter, openRouterAdapter, renderFlowSvg, runFlow, toMermaid,
-  type ExecutionTrace, type JudgmentAdapter, type MockScript,
+  mockAdapter, openAIAdapter, openRouterAdapter, renderFlowSvg, resumeFlow, runFlow, startFlow, toMermaid,
+  type Checkpoint, type ExecutionTrace, type JudgmentAdapter, type MockScript, type ProbeAdapter, type ResumeInput,
 } from "./index.js";
 
 const { cli, extension } = JEVY_META;
@@ -12,7 +12,8 @@ const fileArg = `<flow${extension}>`;
 const usage = `Usage:
   ${cli} check ${fileArg} [more files] [--model ID] [--max-scan-items N]
   ${cli} graph ${fileArg} [more files]
-  ${cli} run   ${fileArg} --input in.json [--mock script.json | --provider openrouter|openai|gemini]
+  ${cli} run   ${fileArg} (--input in.json | --checkpoint ckpt.json --resume wake.json)
+                [--mock script.json | --provider openrouter|openai|gemini]
                 [--model ID] [--trace | --trace-state]
   ${cli} render ${fileArg} [--input in.json] [--trace trace.json | --mock script.json]
                 [--layout wide|tall] [-o|--out flow.svg]
@@ -49,7 +50,7 @@ async function main(args: string[]): Promise<number> {
   if (command === "render") return render(rest, maxScanItems);
   if (command !== "check" && command !== "graph" && command !== "run") throw new Error(usage);
   const positionals: string[] = [];
-  const values: { input?: string; mock?: string; provider?: string; model?: string; trace?: boolean; includeState?: boolean } = {};
+  const values: { input?: string; checkpoint?: string; resume?: string; mock?: string; provider?: string; model?: string; trace?: boolean; includeState?: boolean } = {};
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === "--") { positionals.push(...rest.slice(i + 1)); break; }
@@ -59,11 +60,11 @@ async function main(args: string[]): Promise<number> {
       values.includeState ||= arg === "--trace-state";
       continue;
     }
-    if ((command === "run" && (arg === "--input" || arg === "--mock" || arg === "--provider"))
+    if ((command === "run" && (arg === "--input" || arg === "--checkpoint" || arg === "--resume" || arg === "--mock" || arg === "--provider"))
         || (command !== "graph" && arg === "--model")) {
       const value = rest[++i];
       if (!value || value.startsWith("-")) throw new Error(`${arg} requires a value`);
-      const key = arg.slice(2) as "input" | "mock" | "provider" | "model";
+      const key = arg.slice(2) as "input" | "checkpoint" | "resume" | "mock" | "provider" | "model";
       values[key] = value;
       continue;
     }
@@ -87,9 +88,17 @@ async function main(args: string[]): Promise<number> {
       continue;
     }
     let adapter: JudgmentAdapter | undefined;
+    let probe: ProbeAdapter | undefined;
     if (command === "run") {
-      if (!values.input) throw new Error("run requires --input <file>");
-      adapter = values.mock ? mockAdapter(await jsonFile(values.mock) as MockScript) : hostedAdapter(values.provider ?? "openrouter");
+      if (!values.input && !(values.checkpoint && values.resume))
+        throw new Error("run requires --input <file> or --checkpoint <file> --resume <file>");
+      if (values.mock) {
+        const mock = mockAdapter(await jsonFile(values.mock) as MockScript);
+        adapter = mock;
+        probe = mock.probe;
+      } else {
+        adapter = hostedAdapter(values.provider ?? "openrouter");
+      }
     }
     const result = compileFlow(source, { maxScanItems, model: values.model ?? (values.mock ? undefined : adapter?.defaultModel),
       escalationModel: values.mock ? undefined : adapter?.defaultEscalationModel });
@@ -103,10 +112,18 @@ async function main(args: string[]): Promise<number> {
       continue;
     }
     for (const warning of result.warnings) console.error(`${file}:${formatDiagnostic(warning, source)}`);
-    const input = await jsonFile(values.input!);
-    const { output, trace } = await runFlow(result.flow, input, { adapter: adapter!, model: values.model, includeState: values.includeState });
-    console.log(JSON.stringify({ output }, null, 2));
-    if (values.trace) console.error(formatTrace(trace));
+    const runOpts = { adapter: adapter!, probe, model: values.model, includeState: values.includeState };
+    const outcome = values.checkpoint
+      ? await resumeFlow(result.flow, await jsonFile(values.checkpoint) as Checkpoint, await jsonFile(values.resume!) as ResumeInput, runOpts)
+      : Object.values(result.flow.nodes).some(n => n.kind === "wait")
+        ? await startFlow(result.flow, await jsonFile(values.input!), runOpts)
+        : { status: "done" as const, ...(await runFlow(result.flow, await jsonFile(values.input!), runOpts)) };
+    if (outcome.status === "suspended") {
+      console.log(JSON.stringify({ status: "suspended", checkpoint: outcome.checkpoint }, null, 2));
+    } else {
+      console.log(JSON.stringify({ output: outcome.output }, null, 2));
+    }
+    if (values.trace) console.error(formatTrace(outcome.trace));
   }
   return status;
 }
@@ -140,7 +157,9 @@ async function render(args: string[], maxScanItems?: number): Promise<number> {
     const recorded = await jsonFile(values.trace) as { trace?: ExecutionTrace } & ExecutionTrace;
     trace = recorded.trace ?? recorded;
   } else if (values.mock) {
-    trace = (await runFlow(result.flow, input, { adapter: mockAdapter(await jsonFile(values.mock) as MockScript) })).trace;
+    const mock = mockAdapter(await jsonFile(values.mock) as MockScript);
+    const outcome = await startFlow(result.flow, input, { adapter: mock, probe: mock.probe });
+    trace = outcome.trace;
   }
   const svg = renderFlowSvg(result.flow, { input, trace, layout: values.layout as "wide" | "tall" | undefined });
   if (values.out) {

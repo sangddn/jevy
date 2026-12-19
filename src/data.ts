@@ -23,6 +23,11 @@ export const tokenEstimate = (text: string): number => Math.ceil(bytes(text) / 3
 
 const hex = (bytes: Uint8Array): string => Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 
+/** Synchronous hex SHA-256 of the canonical JSON of `value`. */
+export function sha256Sync(value: unknown): string {
+  return hex(sha256Bytes(encoder.encode(canonical(value))));
+}
+
 /** Hex SHA-256 of the canonical JSON of `value`. Web Crypto when the context has it, the pure-JS digest otherwise. */
 export async function sha256(value: unknown): Promise<string> {
   const data = encoder.encode(canonical(value));

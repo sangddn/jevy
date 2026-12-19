@@ -64,6 +64,20 @@ pub fn step_session(session: JsValue, response: JsValue) -> Result<JsValue, JsVa
     to_js(api::step_session_json(&session, &response))
 }
 
+/// `resumeSession(source, checkpoint, resume, options?)` → `{ session, step }`.
+#[wasm_bindgen(js_name = resumeSession)]
+pub fn resume_session(source: &str, checkpoint: JsValue, resume: JsValue, options: JsValue) -> Result<JsValue, JsValue> {
+    let checkpoint = required("checkpoint", &checkpoint)?;
+    let resume = required("resume", &resume)?;
+    to_js(api::resume_session_json(source, &checkpoint, &resume, from_js(&options)?.as_deref()))
+}
+
+/// `isResumeCompatible(oldSource, newSource, policy?)` → `{ ok, reasons }`.
+#[wasm_bindgen(js_name = isResumeCompatible)]
+pub fn is_resume_compatible(old_source: &str, new_source: &str, policy: JsValue) -> Result<JsValue, JsValue> {
+    to_js(api::is_resume_compatible_json(old_source, new_source, from_js(&policy)?.as_deref()))
+}
+
 /// The jevy-core version.
 #[wasm_bindgen]
 pub fn version() -> String {
